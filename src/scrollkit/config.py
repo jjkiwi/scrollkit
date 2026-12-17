@@ -1,0 +1,25 @@
+"""Runtime settings for scrollkit."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+DEFAULT_BUCKET = "vesuvius-challenge-open-data"
+GB = 1024**3
+
+
+@dataclass
+class Settings:
+    cache_dir: Path
+    labels_dir: Path
+    cache_limit_bytes: int = 10 * GB
+    bucket: str = DEFAULT_BUCKET
+
+    @classmethod
+    def default(cls) -> "Settings":
+        home = Path.home() / ".scrollkit"
+        cache_dir = Path(os.environ.get("SCROLLKIT_CACHE_DIR", home / "cache"))
+        labels_dir = Path(os.environ.get("SCROLLKIT_LABELS_DIR", home / "labels"))
+        gb = float(os.environ.get("SCROLLKIT_CACHE_GB", "10"))
+        return cls(cache_dir=cache_dir, labels_dir=labels_dir, cache_limit_bytes=int(gb * GB))
