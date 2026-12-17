@@ -1,0 +1,133 @@
+import fsspec
+import numpy as np
+import pytest
+import tifffile
+from fastapi.testclient import TestClient
+
+from scrollkit.catalog import PredictionInfo, SegmentInfo, VolumeInfo
+from scrollkit.config import Settings
+from scrollkit.server.app import create_app
+
+VOL = "7.91um-53keV-volume-20241024131838"
+BASE = f"/api/tiles/volume/S/seg/{VOL}"
+LBL = f"/api/labels/S/seg/{VOL}"
+
+
+class FakeCatalog:
+    def __init__(self, bucket_dir):
+        self.fs = fsspec.filesystem("file")
+        self.bucket_dir = bucket_dir
+
+    def list_scrolls(self):
+        return ["S"]
+
+    def list_segments(self, scroll):
+        return ["seg"] if scroll == "S" else []
+
+    def describe(self, scroll, segment):
+        if (scroll, segment) != ("S", "seg"):
+            return SegmentInfo(scroll, segment)
+        return SegmentInfo(
+            "S", "seg",
+            volumes=[VolumeInfo(VOL, f"S/segments/seg/surface-volumes/{VOL}.zarr")],
+            predictions=[PredictionInfo("p.tif", "p.tif", VOL)],
+            meshes=[],
+        )
+
+
+@pytest.fixture
+def client(tmp_path, v2_volume_store):
+    bucket = tmp_path / "bucket"
+    bucket.mkdir()
+    pred = np.zeros((600, 700), np.uint8)
+    pred[100:150, 100:150] = 230
+    tifffile.imwrite(bucket / "p.tif", pred, tile=(64, 64), compression="zlib")
+    s = Settings(cache_dir=tmp_path / "cache", labels_dir=tmp_path / "labels",
+                 cache_limit_bytes=10**9, bucket=str(bucket).replace("\\", "/"))
+    app = create_app(s, catalog=FakeCatalog(bucket), store_opener=lambda settings, path: v2_volume_store)
+    return TestClient(app)
+
+
+def test_lists(client):
+    assert client.get("/api/scrolls").json() == ["S"]
+    assert client.get("/api/scrolls/S/segments").json() == ["seg"]
+    info = client.get("/api/segments/S/seg").json()
+    assert info["volumes"][0]["name"] == VOL
+    assert info["volumes"][0]["levels"][0] == [33, 600, 700]
+    assert info["volumes"][0]["depth"] == 33
+    assert info["predictions"][0]["volume_hint"] == VOL
+
+
+def test_unknown_segment_404(client):
+    assert client.get("/api/segments/S/nope").status_code == 404
+    assert client.get(f"/api/tiles/volume/S/seg/nope/0/0/0.webp?layer=1").status_code == 404
+
+
+def test_tile_endpoint_returns_webp(client):
+    r = client.get(f"{BASE}/0/1/1.webp?layer=5&mode=max&radius=2&lo=0&hi=255")
+    assert r.status_code == 200
+    assert r.headers["content-type"] == "image/webp"
+    assert "max-age" in r.headers["cache-control"]
+
+
+def test_invalid_layer_is_422(client):
+    r = client.get(f"{BASE}/0/0/0.webp?layer=99")
+    assert r.status_code == 422
+    assert "layer" in r.json()["detail"]
+
+
+def test_prediction_tile(client):
+    r = client.get(f"/api/tiles/pred/S/seg/{VOL}/p.tif/0/0/0.png?threshold=128")
+    assert r.status_code == 200 and r.headers["content-type"] == "image/png"
+    assert client.get(f"/api/tiles/pred/S/seg/{VOL}/missing.tif/0/0/0.png").status_code == 404
+
+
+def test_stroke_then_label_tile_nonempty(client):
+    empty = client.get(f"/api/tiles/labels/S/seg/{VOL}/0/0/0.png?v=0")
+    assert empty.headers["cache-control"] == "no-store"
+    r = client.post(f"{LBL}/stroke", json={"cls": "ink", "radius": 5, "points": [[20, 20], [40, 20]], "layer": 16})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["bbox"] == [15, 15, 26, 46] and body["stroke_id"] >= 1
+    full = client.get(f"/api/tiles/labels/S/seg/{VOL}/0/0/0.png?v=1")
+    assert len(full.content) != len(empty.content)
+
+
+def test_bad_stroke_is_422(client):
+    r = client.post(f"{LBL}/stroke", json={"cls": "paint", "radius": 5, "points": [[1, 1]]})
+    assert r.status_code == 422
+
+
+def test_undo_endpoint(client):
+    client.post(f"{LBL}/stroke", json={"cls": "ink", "radius": 3, "points": [[50, 50]]})
+    assert client.post(f"{LBL}/undo").json()["bbox"] == [47, 47, 54, 54]
+    assert client.post(f"{LBL}/undo").json()["bbox"] is None
+
+
+def test_export_official_endpoint_creates_files(client, tmp_path):
+    client.post(f"{LBL}/stroke", json={"cls": "ink", "radius": 3, "points": [[50, 50]]})
+    r = client.post(f"{LBL}/export", json={"format": "official"})
+    assert r.status_code == 200
+    path = r.json()["path"]
+    assert (tmp_path / "labels" / "_exports") in __import__("pathlib").Path(path).parents
+    assert (__import__("pathlib").Path(path) / "inklabels.zarr").exists()
+
+
+def test_export_png_too_large_is_422(client, monkeypatch):
+    import scrollkit.export as ex
+
+    monkeypatch.setattr(ex, "PNG_MAX_PIXELS", 10)
+    r = client.post(f"{LBL}/export", json={"format": "png"})
+    assert r.status_code == 422
+    assert "too large" in r.json()["detail"]
+
+
+def test_cache_endpoint(client):
+    j = client.get("/api/cache").json()
+    assert j["limit_bytes"] == 10**9 and j["used_bytes"] >= 0
+
+
+def test_index_served(client):
+    r = client.get("/")
+    assert r.status_code == 200
+    assert "<html" in r.text.lower()
