@@ -18,6 +18,7 @@ from . import __version__
 from .volume import TILE
 
 UNDO_DEPTH = 50
+MAX_STROKE_PIXELS = 64_000_000  # bounding box limit: keeps one stroke + undo copy well under 1 GB RAM
 CHUNK = 512
 INK_RGBA = (255, 0, 60, 160)
 NOTINK_RGBA = (0, 120, 255, 120)
@@ -93,6 +94,11 @@ class LabelStore:
         sid = next(self._ids)
         if y0 >= y1 or x0 >= x1:
             return StrokeResult(sid, None)
+        area = (y1 - y0) * (x1 - x0)
+        if area > MAX_STROKE_PIXELS:
+            raise ValueError(
+                f"Stroke covers {area / 1e6:.0f} MP (limit {MAX_STROKE_PIXELS / 1e6:.0f} MP); zoom in to paint"
+            )
         mask = _brush_mask(pts, r, y0, x0, y1, x1)
         if not mask.any():
             return StrokeResult(sid, None)

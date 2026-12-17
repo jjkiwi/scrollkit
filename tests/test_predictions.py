@@ -92,3 +92,47 @@ def test_prediction_larger_than_cache_raises(tmp_path):
     s, p = _setup(tmp_path, noise, limit=100_000)
     with pytest.raises(ValueError, match="cache"):
         PredictionOverlay.load(fsspec.filesystem("file"), s, p, (600, 700))
+
+
+def test_viewing_overlay_keeps_it_cached(tmp_path, monkeypatch):
+    import scrollkit.predictions as pr
+
+    monkeypatch.setattr(pr, "TOUCH_INTERVAL_S", 0)
+    src = _pattern(600, 700)
+    s, p = _setup(tmp_path, src, limit=2_000_000)
+    ov = PredictionOverlay.load(fsspec.filesystem("file"), s, p, (600, 700))
+    cache = get_cache(s)
+    room = cache.limit_bytes - cache.used_bytes()
+    cache.put("chunk-a", bytes(room // 2))  # newer than the overlay
+    ov.tile(0, 0, 0)  # viewing the overlay must make it recent again
+    cache.put("chunk-b", bytes(room // 2 + 10))  # forces one eviction
+    assert ov.dir.exists()
+    assert cache.get("chunk-a") is None
+
+
+def test_tile_while_rebuilding_does_not_crash(tmp_path):
+    import threading
+
+    src = _pattern(600, 700)
+    s, p = _setup(tmp_path, src)
+    ov = PredictionOverlay.load(fsspec.filesystem("file"), s, p, (600, 700))
+    errors = []
+
+    def view():
+        try:
+            for _ in range(20):
+                ov.tile(0, 0, 0)
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    def evict():
+        for _ in range(5):
+            (ov.dir / "DONE").unlink(missing_ok=True)
+            ov.tile(0, 1, 1)
+
+    ts = [threading.Thread(target=view) for _ in range(4)] + [threading.Thread(target=evict)]
+    for t in ts:
+        t.start()
+    for t in ts:
+        t.join()
+    assert errors == []

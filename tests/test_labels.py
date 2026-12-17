@@ -123,3 +123,10 @@ def test_tile_lower_level_keeps_thin_strokes(store):
 
 def test_tile_outside_is_transparent(store):
     assert not store.tile(0, 5, 5).any()
+
+
+def test_huge_stroke_is_rejected_without_allocating(tmp_path):
+    big = LabelStore(tmp_path, "S", "seg", "vol", (41600, 79600))
+    with pytest.raises(ValueError, match="zoom in"):
+        big.apply_stroke("ink", [(1000, 1000), (79000, 41000)], 600)
+    assert big.undo() is None

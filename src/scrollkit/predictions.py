@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import shutil
 import threading
+import time
 from pathlib import Path
 
 import numpy as np
@@ -17,6 +18,7 @@ from .volume import TILE
 
 STRIP = 4096
 MAX_LEVEL = 5
+TOUCH_INTERVAL_S = 30  # how often viewing an overlay refreshes its place in the LRU cache
 INK_RGB = (255, 200, 0)
 _locks: dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
@@ -80,6 +82,7 @@ class PredictionOverlay:
         self.key = f"pred/{pred.name}"
         self.dir = Path(settings.cache_dir) / "predictions" / f"{pred.name}.zarr"
         self._levels: list = []
+        self._last_touch = 0.0
 
     @classmethod
     def load(cls, fs, settings: Settings, pred: PredictionInfo, target_shape) -> "PredictionOverlay":
@@ -116,9 +119,17 @@ class PredictionOverlay:
         self._levels = [g[str(i)] for i in range(MAX_LEVEL + 1)]
 
     def tile(self, level: int, ty: int, tx: int) -> np.ndarray:
-        if not (self.dir / "DONE").exists():
-            self._levels = []
-            self._ensure()
+        levels = self._levels
+        if not levels or not (self.dir / "DONE").exists():
+            with _lock_for(self.key + "/view"):
+                if not (self.dir / "DONE").exists():
+                    self._levels = []
+                self._ensure()
+            levels = self._levels
+        now = time.monotonic()
+        if now - self._last_touch >= TOUCH_INTERVAL_S:
+            self._last_touch = now
+            get_cache(self._settings).touch(self.key)
         th, tw = self.target_shape
         f = 2**level
         lh, lw = -(-th // f), -(-tw // f)  # target size at this level
@@ -128,13 +139,13 @@ class PredictionOverlay:
         vy, vx = ys < lh, xs < lw
         if not vy.any() or not vx.any():
             return out
-        ph, pw = self._levels[0].shape
+        ph, pw = levels[0].shape
         sy, sx = ph / th, pw / tw  # prediction px per target level-0 px
         step = f * min(sy, sx)
         p = 0
         while p < MAX_LEVEL and 2 ** (p + 1) <= step:
             p += 1
-        src = self._levels[p]
+        src = levels[p]
         py = np.minimum((ys[vy] * f * sy / 2**p).astype(np.int64), src.shape[0] - 1)
         px = np.minimum((xs[vx] * f * sx / 2**p).astype(np.int64), src.shape[1] - 1)
         win = np.asarray(src[py.min() : py.max() + 1, px.min() : px.max() + 1])
