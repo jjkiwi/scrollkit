@@ -1,0 +1,109 @@
+"""Discover scrolls, segments, surface volumes and published predictions in the open-data bucket."""
+from __future__ import annotations
+
+import io
+import json
+import threading
+import time
+from dataclasses import dataclass, field
+
+import numpy as np
+import tifffile
+
+from .config import Settings
+
+SKIP_SCROLLS = {"metadata", "cass94snumero"}
+LISTING_TTL_S = 600
+
+
+@dataclass
+class VolumeInfo:
+    name: str
+    path: str
+
+
+@dataclass
+class PredictionInfo:
+    name: str
+    path: str
+    volume_hint: str | None
+
+
+@dataclass
+class SegmentInfo:
+    scroll: str
+    segment: str
+    volumes: list[VolumeInfo] = field(default_factory=list)
+    predictions: list[PredictionInfo] = field(default_factory=list)
+    meshes: list[str] = field(default_factory=list)
+
+
+@dataclass
+class Tifxyz:
+    x: np.ndarray
+    y: np.ndarray
+    z: np.ndarray
+    meta: dict
+
+
+def _base(name: str) -> str:
+    return name.rstrip("/").rsplit("/", 1)[-1]
+
+
+class Catalog:
+    def __init__(self, settings: Settings, fs=None):
+        if fs is None:
+            import s3fs
+
+            fs = s3fs.S3FileSystem(anon=True)
+        self.fs = fs
+        self.bucket = settings.bucket
+        self._memo: dict[str, tuple[float, list[dict]]] = {}
+        self._lock = threading.Lock()
+
+    def _ls(self, rel: str) -> list[dict]:
+        path = f"{self.bucket}/{rel}".rstrip("/")
+        with self._lock:
+            hit = self._memo.get(path)
+            if hit and time.time() - hit[0] < LISTING_TTL_S:
+                return hit[1]
+        try:
+            entries = self.fs.ls(path, detail=True)
+        except FileNotFoundError:
+            entries = []
+        with self._lock:
+            self._memo[path] = (time.time(), entries)
+        return entries
+
+    def _dirs(self, rel: str) -> list[str]:
+        return sorted(_base(e["name"]) for e in self._ls(rel) if e.get("type") == "directory")
+
+    def _files(self, rel: str) -> list[str]:
+        return sorted(_base(e["name"]) for e in self._ls(rel) if e.get("type") != "directory")
+
+    def list_scrolls(self) -> list[str]:
+        return [d for d in self._dirs("") if not d.startswith("_") and d not in SKIP_SCROLLS]
+
+    def list_segments(self, scroll: str) -> list[str]:
+        return self._dirs(f"{scroll}/segments")
+
+    def describe(self, scroll: str, segment: str) -> SegmentInfo:
+        root = f"{scroll}/segments/{segment}"
+        vol_names = [d[: -len(".zarr")] for d in self._dirs(f"{root}/surface-volumes") if d.endswith(".zarr")]
+        volumes = [VolumeInfo(n, f"{root}/surface-volumes/{n}.zarr") for n in vol_names]
+        preds = []
+        for f in self._files(f"{root}/ink-detection"):
+            if not f.lower().endswith((".tif", ".tiff")):
+                continue
+            matches = [v for v in vol_names if f"-{v}-" in f]
+            hint = max(matches, key=len) if matches else None
+            preds.append(PredictionInfo(f, f"{root}/ink-detection/{f}", hint))
+        meshes = [d for d in self._dirs(f"{root}/mesh") if d.endswith(".tifxyz")]
+        return SegmentInfo(scroll, segment, volumes, preds, meshes)
+
+
+def load_tifxyz(fs, path: str) -> Tifxyz:
+    path = path.rstrip("/")
+    meta = json.loads(fs.cat_file(f"{path}/meta.json"))
+    arrs = [tifffile.imread(io.BytesIO(fs.cat_file(f"{path}/{c}.tif"))) for c in "xyz"]
+    return Tifxyz(*arrs, meta=meta)
