@@ -25,3 +25,19 @@ def test_online_catalog_demo_segment(settings):
     info = Catalog(settings).describe(DEMO_SCROLL, DEMO_SEG)
     assert DEMO_VOL in [v.name for v in info.volumes]
     assert any(p.volume_hint == DEMO_VOL for p in info.predictions)
+
+
+def test_online_demo_tile(settings):
+    from scrollkit.cache import get_cache, open_remote_store
+    from scrollkit.volume import SurfaceVolume, render_tile
+
+    path = f"{DEMO_SCROLL}/segments/{DEMO_SEG}/surface-volumes/{DEMO_VOL}.zarr"
+    v = SurfaceVolume.open(open_remote_store(settings, path))
+    lvl = 3
+    _, h, w = v.levels[lvl]
+    ty, tx = h // 2 // 256, w // 2 // 256
+    t = render_tile(v, lvl, ty, tx, layer=v.depth // 2)
+    assert t.any()
+    used = get_cache(settings).used_bytes()
+    render_tile(v, lvl, ty, tx, layer=v.depth // 2)
+    assert get_cache(settings).used_bytes() == used
