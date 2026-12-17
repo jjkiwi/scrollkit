@@ -41,3 +41,20 @@ def test_online_demo_tile(settings):
     used = get_cache(settings).used_bytes()
     render_tile(v, lvl, ty, tx, layer=v.depth // 2)
     assert get_cache(settings).used_bytes() == used
+
+
+def test_online_demo_prediction_aligned(settings):
+    from scrollkit.cache import open_remote_store
+    from scrollkit.predictions import PredictionOverlay
+    from scrollkit.volume import SurfaceVolume
+
+    cat = Catalog(settings)
+    info = cat.describe(DEMO_SCROLL, DEMO_SEG)
+    pred = next(p for p in info.predictions if p.volume_hint == DEMO_VOL)
+    vol = SurfaceVolume.open(
+        open_remote_store(settings, f"{DEMO_SCROLL}/segments/{DEMO_SEG}/surface-volumes/{DEMO_VOL}.zarr")
+    )
+    ov = PredictionOverlay.load(cat.fs, settings, pred, vol.levels[0][1:])
+    lvl = 4
+    _, h, w = vol.levels[lvl]
+    assert any(ov.tile(lvl, ty, tx).any() for ty in range(h // 256 + 1) for tx in range(w // 256 + 1))

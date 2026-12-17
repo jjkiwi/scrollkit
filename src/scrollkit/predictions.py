@@ -1,0 +1,150 @@
+"""Overlay published ink-detection predictions (2D TIFFs) on a surface volume."""
+from __future__ import annotations
+
+import shutil
+import threading
+from pathlib import Path
+
+import numpy as np
+import tifffile
+import zarr
+from zarr.storage import LocalStore
+
+from .cache import get_cache
+from .catalog import PredictionInfo
+from .config import Settings
+from .volume import TILE
+
+STRIP = 4096
+MAX_LEVEL = 5
+INK_RGB = (255, 200, 0)
+_locks: dict[str, threading.Lock] = {}
+_locks_guard = threading.Lock()
+
+
+def _lock_for(key: str) -> threading.Lock:
+    with _locks_guard:
+        return _locks.setdefault(key, threading.Lock())
+
+
+def _dir_size(p: Path) -> int:
+    return sum(f.stat().st_size for f in p.rglob("*") if f.is_file())
+
+
+def _downsample2(a: np.ndarray) -> np.ndarray:
+    h, w = a.shape
+    a = a[: h - h % 2 or None, : w - w % 2 or None] if (h > 1 and w > 1) else a
+    h2, w2 = a.shape[0] // 2, a.shape[1] // 2
+    if h2 == 0 or w2 == 0:
+        return a[:1, :1].copy()
+    return a[: h2 * 2, : w2 * 2].reshape(h2, 2, w2, 2).mean(axis=(1, 3)).round().astype(np.uint8)
+
+
+def _convert(tif_path: Path, out: Path) -> None:
+    """TIFF -> local zarr pyramid (levels 0..MAX_LEVEL), streamed in row strips."""
+    with tifffile.TiffFile(tif_path) as tf, tf.aszarr(level=0) as store:
+        _convert_from(zarr.open_array(store, mode="r"), out)
+
+
+def _convert_from(src, out: Path) -> None:
+    if src.ndim != 2:
+        raise ValueError(f"expected a 2D prediction image, got shape {src.shape}")
+    g = zarr.open_group(LocalStore(out), mode="w")
+    h, w = src.shape
+    prev = src
+    for lvl in range(MAX_LEVEL + 1):
+        if lvl > 0:
+            h, w = (h + 1) // 2, (w + 1) // 2
+        dst = g.create_array(str(lvl), shape=(h, w), dtype="uint8", chunks=(512, 512), fill_value=0)
+        step = STRIP if lvl == 0 else STRIP * 2
+        for r0 in range(0, prev.shape[0], step):
+            block = np.asarray(prev[r0 : r0 + step], dtype=np.uint8)
+            if lvl > 0:
+                # pad odd edges by replication so (h+1)//2 rows/cols come out
+                if block.shape[0] % 2:
+                    block = np.concatenate([block, block[-1:]], axis=0)
+                if block.shape[1] % 2:
+                    block = np.concatenate([block, block[:, -1:]], axis=1)
+                block = _downsample2(block)
+                dst[r0 // 2 : r0 // 2 + block.shape[0]] = block
+            else:
+                dst[r0 : r0 + block.shape[0]] = block
+        prev = dst
+    (out / "DONE").write_text("ok")
+
+
+class PredictionOverlay:
+    def __init__(self, fs, settings: Settings, pred: PredictionInfo, target_shape: tuple[int, int]):
+        self._fs, self._settings, self._pred = fs, settings, pred
+        self.target_shape = (int(target_shape[0]), int(target_shape[1]))
+        self.key = f"pred/{pred.name}"
+        self.dir = Path(settings.cache_dir) / "predictions" / f"{pred.name}.zarr"
+        self._levels: list = []
+
+    @classmethod
+    def load(cls, fs, settings: Settings, pred: PredictionInfo, target_shape) -> "PredictionOverlay":
+        ov = cls(fs, settings, pred, target_shape)
+        ov._ensure()
+        return ov
+
+    def _ensure(self) -> None:
+        cache = get_cache(self._settings)
+        with _lock_for(self.key):
+            if (self.dir / "DONE").exists() and cache.touch(self.key):
+                if not self._levels:
+                    self._open()
+                return
+            shutil.rmtree(self.dir, ignore_errors=True)
+            self.dir.parent.mkdir(parents=True, exist_ok=True)
+            remote = f"{self._settings.bucket}/{self._pred.path}"
+            if self._fs.size(remote) > cache.limit_bytes:
+                raise ValueError(f"prediction {self._pred.name} is larger than the cache limit")
+            tif = self.dir.parent / f"{self._pred.name}.download"
+            try:
+                self._fs.get(remote, str(tif))
+                _convert(tif, self.dir)
+            finally:
+                tif.unlink(missing_ok=True)
+            size = _dir_size(self.dir)
+            if not cache.register_external(self.key, self.dir, size):
+                shutil.rmtree(self.dir, ignore_errors=True)
+                raise ValueError(f"prediction {self._pred.name} ({size} B) does not fit in the cache limit")
+            self._open()
+
+    def _open(self) -> None:
+        g = zarr.open_group(LocalStore(self.dir, read_only=True), mode="r")
+        self._levels = [g[str(i)] for i in range(MAX_LEVEL + 1)]
+
+    def tile(self, level: int, ty: int, tx: int) -> np.ndarray:
+        if not (self.dir / "DONE").exists():
+            self._levels = []
+            self._ensure()
+        th, tw = self.target_shape
+        f = 2**level
+        lh, lw = -(-th // f), -(-tw // f)  # target size at this level
+        ys = np.arange(ty * TILE, ty * TILE + TILE)
+        xs = np.arange(tx * TILE, tx * TILE + TILE)
+        out = np.zeros((TILE, TILE), np.uint8)
+        vy, vx = ys < lh, xs < lw
+        if not vy.any() or not vx.any():
+            return out
+        ph, pw = self._levels[0].shape
+        sy, sx = ph / th, pw / tw  # prediction px per target level-0 px
+        step = f * min(sy, sx)
+        p = 0
+        while p < MAX_LEVEL and 2 ** (p + 1) <= step:
+            p += 1
+        src = self._levels[p]
+        py = np.minimum((ys[vy] * f * sy / 2**p).astype(np.int64), src.shape[0] - 1)
+        px = np.minimum((xs[vx] * f * sx / 2**p).astype(np.int64), src.shape[1] - 1)
+        win = np.asarray(src[py.min() : py.max() + 1, px.min() : px.max() + 1])
+        out[np.ix_(vy, vx)] = win[np.ix_(py - py.min(), px - px.min())]
+        return out
+
+
+def colorize(p: np.ndarray, threshold: int = 128) -> np.ndarray:
+    rgba = np.zeros(p.shape + (4,), np.uint8)
+    on = p >= threshold
+    rgba[on, 0], rgba[on, 1], rgba[on, 2] = INK_RGB
+    rgba[on, 3] = p[on]
+    return rgba
