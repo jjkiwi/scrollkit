@@ -1,0 +1,35 @@
+export interface VolumeInfo { name: string; path: string; levels: [number, number, number][]; depth: number; }
+export interface PredictionInfo { name: string; path: string; volume_hint: string | null; }
+export interface SegmentInfo { scroll: string; segment: string; volumes: VolumeInfo[]; predictions: PredictionInfo[]; meshes: string[]; }
+export type LabelClass = "ink" | "notink" | "erase";
+export type BBox = [number, number, number, number] | null;
+
+async function json<T>(r: Response): Promise<T> {
+  if (!r.ok) {
+    let msg = `${r.status} ${r.statusText}`;
+    try { msg = (await r.json()).detail ?? msg; } catch { /* not json */ }
+    throw new Error(msg);
+  }
+  return r.json() as Promise<T>;
+}
+
+const enc = encodeURIComponent;
+export const api = {
+  scrolls: () => fetch("api/scrolls").then((r) => json<string[]>(r)),
+  segments: (s: string) => fetch(`api/scrolls/${enc(s)}/segments`).then((r) => json<string[]>(r)),
+  segment: (s: string, g: string) => fetch(`api/segments/${enc(s)}/${enc(g)}`).then((r) => json<SegmentInfo>(r)),
+  cache: () => fetch("api/cache").then((r) => json<{ used_bytes: number; limit_bytes: number }>(r)),
+  stroke: (base: string, cls: LabelClass, radius: number, points: [number, number][], layer: number) =>
+    fetch(`api/labels/${base}/stroke`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ cls, radius, points, layer }),
+    }).then((r) => json<{ stroke_id: number; bbox: BBox }>(r)),
+  undo: (base: string) => fetch(`api/labels/${base}/undo`, { method: "POST" }).then((r) => json<{ bbox: BBox }>(r)),
+  exportLabels: (base: string, format: "official" | "png") =>
+    fetch(`api/labels/${base}/export`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ format }),
+    }).then((r) => json<{ path: string }>(r)),
+};
+
+/** "scroll/segment/volume" path part, URL-encoded. */
+export const segBase = (s: string, g: string, v: string) => `${enc(s)}/${enc(g)}/${enc(v)}`;

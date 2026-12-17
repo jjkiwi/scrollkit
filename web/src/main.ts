@@ -1,0 +1,149 @@
+import "./style.css";
+import { api, segBase, type SegmentInfo, type VolumeInfo } from "./api";
+import { Brush } from "./brush";
+import { Panel } from "./panel";
+import { Viewer } from "./viewer";
+
+const DEFAULT = { s: "PHerc0172", g: "20250917143559-w062_20250917143559205_flatboi" };
+const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
+const status = (t: string) => { $("status").textContent = t; };
+
+const viewer = new Viewer($("viewer"));
+let seg: SegmentInfo | null = null;
+let vol: VolumeInfo | null = null;
+let base = "";
+let viewTimer = 0;
+
+const brush = new Brush($("viewer"), $("brush") as HTMLCanvasElement, viewer, async (cls, radius, pts) => {
+  if (!vol || !pts.length) return;
+  try {
+    await api.stroke(base, cls, radius, pts, panel.state.view.layer);
+    await viewer.refreshLabels();
+  } catch (e) { status("Stroke failed: " + (e as Error).message); }
+});
+
+const panel = new Panel($("panel"), {
+  view: (v) => {
+    clearTimeout(viewTimer);
+    viewTimer = window.setTimeout(() => { if (vol) viewer.setView(v); writeHash(); }, 120);
+  },
+  pred: (p, opacityOnly) => (opacityOnly ? viewer.setPredictionOpacity(p.opacity) : viewer.setPrediction(p)),
+  labelsVisible: (on) => viewer.setLabelsVisible(on),
+  tool: (t) => { brush.tool = t; brush.clear(); },
+  brush: (px) => { brush.sizePx = px; },
+  undo: () => undo(),
+  exportLabels: async (format) => {
+    if (!vol) return;
+    panel.exportMessage("exporting…");
+    try { panel.exportMessage("Saved: " + (await api.exportLabels(base, format)).path); }
+    catch (e) { panel.exportMessage("Export failed: " + (e as Error).message); }
+  },
+});
+
+
+async function undo(): Promise<void> {
+  if (!vol) return;
+  const r = await api.undo(base);
+  if (r.bbox) await viewer.refreshLabels();
+  else status("Nothing to undo");
+}
+
+// ---------- URL hash state ----------
+function readHash(): Record<string, string> {
+  return Object.fromEntries(new URLSearchParams(location.hash.slice(1)));
+}
+function writeHash(): void {
+  if (!seg || !vol) return;
+  const v = viewer.getViewState();
+  const h = new URLSearchParams({ s: seg.scroll, g: seg.segment, v: vol.name, l: String(panel.state.view.layer), x: String(v.x), y: String(v.y), z: String(v.z) });
+  history.replaceState(null, "", "#" + h.toString());
+}
+let hashTimer = 0;
+viewer.osd.addHandler("viewport-change", () => { clearTimeout(hashTimer); hashTimer = window.setTimeout(writeHash, 400); });
+
+// ---------- selection ----------
+async function chooseScroll(scroll: string, segment?: string): Promise<void> {
+  ($("scroll") as HTMLSelectElement).value = scroll;
+  status("loading segments…");
+  const list = await api.segments(scroll);
+  $("segments").innerHTML = list.map((s) => `<option value="${s}">`).join("");
+  const input = $("segment") as HTMLInputElement;
+  input.value = segment && list.includes(segment) ? segment : list[0] ?? "";
+  status("");
+  if (input.value) await chooseSegment(scroll, input.value);
+}
+
+async function chooseSegment(scroll: string, segment: string, volume?: string, layer?: number, at?: { x: number; y: number; z: number }): Promise<void> {
+  status("loading segment…");
+  try { seg = await api.segment(scroll, segment); }
+  catch (e) { status((e as Error).message); return; }
+  const sel = $("volume") as HTMLSelectElement;
+  sel.innerHTML = seg.volumes.map((v) => `<option>${v.name}</option>`).join("");
+  sel.value = volume && seg.volumes.some((v) => v.name === volume) ? volume : seg.volumes[0].name;
+  await chooseVolume(sel.value, layer, at);
+}
+
+async function chooseVolume(name: string, layer?: number, at?: { x: number; y: number; z: number }): Promise<void> {
+  if (!seg) return;
+  vol = seg.volumes.find((v) => v.name === name)!;
+  base = segBase(seg.scroll, seg.segment, vol.name);
+  panel.setDepth(vol.depth, layer);
+  const preds = seg.predictions;
+  const preferred = preds.find((p) => p.volume_hint === vol!.name)?.name ?? null;
+  panel.setPredictions(preds, preferred);
+  status("");
+  await viewer.open(base, vol, panel.state.view, panel.state.pred);
+  if (at) viewer.setViewState(at);
+  writeHash();
+}
+
+$("scroll").addEventListener("change", (e) => chooseScroll((e.target as HTMLSelectElement).value));
+$("segment").addEventListener("change", (e) => {
+  const v = (e.target as HTMLInputElement).value;
+  if (v) chooseSegment(($("scroll") as HTMLSelectElement).value, v);
+});
+$("volume").addEventListener("change", (e) => chooseVolume((e.target as HTMLSelectElement).value));
+
+// ---------- keyboard ----------
+const typing = (e: KeyboardEvent) => e.target instanceof HTMLInputElement && e.target.type !== "range" || e.target instanceof HTMLSelectElement;
+window.addEventListener("keydown", (e) => {
+  if (typing(e)) return;
+  if (e.code === "Space") { brush.spaceHeld = true; brush.clear(); e.preventDefault(); return; }
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); return; }
+  const k = e.key.toLowerCase();
+  if (k === "[") panel.stepLayer(-1);
+  else if (k === "]") panel.stepLayer(1);
+  else if (k === "1") panel.setTool("ink");
+  else if (k === "2") panel.setTool("notink");
+  else if (k === "e") panel.setTool("erase");
+  else if (k === "v") panel.setTool("pan");
+  else if (k === "p") panel.togglePrediction();
+});
+window.addEventListener("keyup", (e) => { if (e.code === "Space") brush.spaceHeld = false; });
+
+// ---------- cache meter ----------
+async function cacheMeter(): Promise<void> {
+  try {
+    const c = await api.cache();
+    $("cache").textContent = `Cache: ${(c.used_bytes / 1024 ** 3).toFixed(2)} / ${(c.limit_bytes / 1024 ** 3).toFixed(0)} GB`;
+  } catch { /* server restarting */ }
+}
+setInterval(cacheMeter, 10_000);
+
+// ---------- start ----------
+(async () => {
+  cacheMeter();
+  const scrolls = await api.scrolls();
+  $("scroll").innerHTML = scrolls.map((s) => `<option>${s}</option>`).join("");
+  const h = readHash();
+  const at = h.x ? { x: +h.x, y: +h.y, z: +h.z } : undefined;
+  const scroll = h.s && scrolls.includes(h.s) ? h.s : DEFAULT.s;
+  if (h.g) {
+    ($("scroll") as HTMLSelectElement).value = scroll;
+    api.segments(scroll).then((list) => { $("segments").innerHTML = list.map((s) => `<option value="${s}">`).join(""); });
+    ($("segment") as HTMLInputElement).value = h.g;
+    await chooseSegment(scroll, h.g, h.v, h.l ? +h.l : undefined, at);
+  } else {
+    await chooseScroll(scroll, DEFAULT.g);
+  }
+})().catch((e) => status(String(e)));

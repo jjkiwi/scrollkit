@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>scrollkit — segment viewer & ink labeling</title>
+</head>
+<body>
+  <header id="topbar">
+    <strong>scrollkit</strong>
+    <label>Scroll <select id="scroll"></select></label>
+    <label>Segment <input id="segment" list="segments" placeholder="search…" size="34" /><datalist id="segments"></datalist></label>
+    <label>Volume <select id="volume"></select></label>
+    <span id="cache" title="Local chunk cache">Cache: –</span>
+    <span id="status"></span>
+  </header>
+  <main>
+    <aside id="panel"></aside>
+    <div id="viewer"><canvas id="brush"></canvas></div>
+  </main>
+  <script type="module" src="./src/main.ts"></script>
+</body>
+</html>
