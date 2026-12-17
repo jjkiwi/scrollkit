@@ -58,3 +58,33 @@ def test_online_demo_prediction_aligned(settings):
     lvl = 4
     _, h, w = vol.levels[lvl]
     assert any(ov.tile(lvl, ty, tx).any() for ty in range(h // 256 + 1) for tx in range(w // 256 + 1))
+
+
+def test_online_official_labels_compatible(settings, tmp_path):
+    import numpy as np
+    import zarr
+
+    from scrollkit.cache import open_remote_store
+    from scrollkit.export import export_official
+    from scrollkit.labels import LabelStore
+
+    off = zarr.open_group(open_remote_store(settings, f"{CHECK_LABELS}/inklabels.zarr"), mode="r")
+    sup = zarr.open_group(open_remote_store(settings, f"{CHECK_LABELS}/supervision.zarr"), mode="r")
+    o5 = off["5"]
+    lvl5 = o5[:]  # small (1300 x 2488)
+    assert lvl5.any(), "expected ink in the official labels"
+    y, x = np.argwhere(lvl5 > 0)[len(np.argwhere(lvl5 > 0)) // 2] * 32
+    win = off["0"][y : y + 512, x : x + 512]
+    official_values = set(np.unique(win).tolist()) | set(np.unique(sup["0"][y : y + 512, x : x + 512]).tolist())
+
+    s = LabelStore(tmp_path / "l", CHECK_SCROLL, CHECK_SEG, CHECK_VOL, (600, 700))
+    s.apply_stroke("ink", [(100, 100)], 5)
+    ours = zarr.open_group(export_official(s, tmp_path / "o", date="20261218") / "inklabels.zarr", mode="r")
+
+    assert official_values <= {0, 255}, f"official label values are {official_values}"
+    assert off.metadata.zarr_format == ours.metadata.zarr_format == 3
+    assert off["0"].dtype == ours["0"].dtype
+    assert sorted(off.array_keys()) == sorted(ours.array_keys())
+    oms, ums = off.attrs["ome"]["multiscales"][0], ours.attrs["ome"]["multiscales"][0]
+    assert [a["name"] for a in oms["axes"]] == [a["name"] for a in ums["axes"]]
+    assert off.attrs["ome"]["version"] == ours.attrs["ome"]["version"]
