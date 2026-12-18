@@ -3,7 +3,7 @@ import type { VolumeInfo } from "./api";
 
 export type Mode = "single" | "max" | "mean";
 export interface ViewParams { layer: number; mode: Mode; radius: number; lo: number; hi: number; }
-export interface PredParams { name: string | null; visible: boolean; opacity: number; threshold: number; }
+export interface PredParams { name: string | null; visible: boolean; opacity: number; threshold: number; q: number; }
 
 const TILE = 256;
 type UrlFn = (volLevel: number, ty: number, tx: number) => string;
@@ -76,7 +76,7 @@ export class Viewer {
       return;
     }
     const name = encodeURIComponent(p.name);
-    await this.add("pred", (l, y, x) => `api/tiles/pred/${this.base}/${name}/${l}/${y}/${x}.png?threshold=${p.threshold}`, 1, p.opacity);
+    await this.add("pred", (l, y, x) => `api/tiles/pred/${this.base}/${name}/${l}/${y}/${x}.png?threshold=${p.threshold}&q=${p.q}`, 1, p.opacity);
   }
 
   setPredictionOpacity(o: number): void { this.items.pred?.setOpacity(o); }

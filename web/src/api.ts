@@ -5,7 +5,9 @@ export type LabelClass = "ink" | "notink" | "erase";
 export interface Stamp { id: string; x: number; y: number; letter: string; height_mm: number; note: string; }
 export interface GuideLine { id: string; x0: number; y0: number; x1: number; y1: number; }
 export interface Pin { id: string; x: number; y: number; layer: number; note: string; }
-export interface Annotations { stamps: Stamp[]; lines: GuideLine[]; pins: Pin[]; }
+export interface Annotations { stamps: Stamp[]; lines: GuideLine[]; pins: Pin[]; auto_notink?: boolean; }
+/** Text lines found from prediction density; all values in level-0 image px. */
+export interface LineModelJson { period: number; half: number; scale: number; lines: [number, number][][]; }
 export type BBox = [number, number, number, number] | null;
 
 export class HttpError extends Error {
@@ -33,6 +35,7 @@ export const api = {
       body: JSON.stringify({ cls, radius, points, layer }),
     }).then((r) => json<{ stroke_id: number; bbox: BBox }>(r)),
   undo: (base: string) => fetch(`api/labels/${base}/undo`, { method: "POST" }).then((r) => json<{ bbox: BBox }>(r)),
+  textlines: (base: string) => fetch(`api/textlines/${base}`).then((r) => json<LineModelJson>(r)),
   annotations: (base: string) => fetch(`api/annotations/${base}`).then((r) => json<Annotations>(r)),
   saveAnnotations: (base: string, doc: Annotations) =>
     fetch(`api/annotations/${base}`, {

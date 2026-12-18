@@ -17,6 +17,9 @@ export interface PanelEvents {
   repeatLine(): void;
   clearAids(): void;
   goToPin(id: string): void;
+  detectLines(): void;
+  shadeBands(on: boolean): void;
+  autoNotink(on: boolean): void;
 }
 
 export const PANEL_HTML = `
@@ -32,6 +35,12 @@ export const PANEL_HTML = `
 <label><select id="pred" style="width:100%"></select></label>
 <label>Opacity <input id="predOpacity" type="range" min="0" max="100" value="60"></label>
 <label>Threshold <span id="thrVal"></span><input id="thr" type="range" min="0" max="255" value="128"></label>
+<h3>Text lines</h3>
+<div class="row"><button id="detectLines" title="Find text lines from where the models see ink">Detect text lines</button></div>
+<label><input id="shadeBands" type="checkbox" checked> shade text bands</label>
+<label title="For 'Lines: strongest hits': keep pixels stronger than this share of the background between lines">Strongest hits: top <span id="qVal"></span> %<input id="q" type="range" min="0.1" max="10" step="0.1" value="2"></label>
+<label><input id="autoNotink" type="checkbox"> use space between lines as not-ink in export</label>
+<p id="linesMsg" class="msg"></p>
 <h3>Labels</h3>
 <label><input id="labelsOn" type="checkbox" checked> show labels</label>
 <div class="row">
@@ -66,7 +75,7 @@ export const PANEL_HTML = `
 export class Panel {
   state: PanelState = {
     view: { layer: 0, mode: "single", radius: 2, lo: 0, hi: 255 },
-    pred: { name: null, visible: true, opacity: 0.6, threshold: 128 },
+    pred: { name: null, visible: true, opacity: 0.6, threshold: 128, q: 0.98 },
     labelsVisible: true,
     tool: "pan",
     brushPx: 12,
@@ -78,7 +87,7 @@ export class Panel {
     root.innerHTML = PANEL_HTML;
     const viewInputs = ["layer", "mode", "radius", "lo", "hi"];
     viewInputs.forEach((id) => this.$(id).addEventListener("input", () => this.readView(true)));
-    ["predOn", "pred", "thr"].forEach((id) => this.$(id).addEventListener("input", () => this.readPred(false)));
+    ["predOn", "pred", "thr", "q"].forEach((id) => this.$(id).addEventListener("input", () => this.readPred(false)));
     this.$("predOpacity").addEventListener("input", () => this.readPred(true));
     this.$<HTMLInputElement>("labelsOn").addEventListener("input", (e) => {
       this.state.labelsVisible = (e.target as HTMLInputElement).checked;
@@ -100,6 +109,9 @@ export class Panel {
     ["aidsOn", "aidLetter", "aidH", "aidSpacing", "aidCount"].forEach((id) => this.$(id).addEventListener("input", () => this.readAids()));
     this.$("repeatLine").addEventListener("click", () => ev.repeatLine());
     this.$("clearAids").addEventListener("click", () => { if (confirm("Delete all letter templates and guide lines of this segment?")) ev.clearAids(); });
+    this.$("detectLines").addEventListener("click", () => ev.detectLines());
+    this.$<HTMLInputElement>("shadeBands").addEventListener("input", (e) => ev.shadeBands((e.target as HTMLInputElement).checked));
+    this.$<HTMLInputElement>("autoNotink").addEventListener("input", (e) => ev.autoNotink((e.target as HTMLInputElement).checked));
     this.$("brushVal").textContent = "12";
     this.setTool("pan");
     this.labels();
@@ -112,6 +124,7 @@ export class Panel {
     this.$("loVal").textContent = String(v.lo);
     this.$("hiVal").textContent = String(v.hi);
     this.$("thrVal").textContent = String(this.state.pred.threshold);
+    this.$("qVal").textContent = (100 - this.state.pred.q * 100).toFixed(1);
     this.$<HTMLInputElement>("radius").disabled = v.mode === "single";
     this.$("aidHVal").textContent = this.state.aids.heightMm.toFixed(1);
   }
@@ -131,6 +144,7 @@ export class Panel {
       visible: this.$<HTMLInputElement>("predOn").checked,
       opacity: +this.$<HTMLInputElement>("predOpacity").value / 100,
       threshold: +this.$<HTMLInputElement>("thr").value,
+      q: 1 - +this.$<HTMLInputElement>("q").value / 100,
     };
     this.labels();
     this.ev.pred(this.state.pred, opacityOnly);
@@ -207,6 +221,12 @@ export class Panel {
       list.appendChild(li);
     });
   }
+
+  setAutoNotink(on: boolean): void { this.$<HTMLInputElement>("autoNotink").checked = on; }
+
+  shadeBandsOn(): boolean { return this.$<HTMLInputElement>("shadeBands").checked; }
+
+  linesMessage(text: string): void { this.$("linesMsg").textContent = text; }
 
   aidsMessage(text: string): void { this.$("aidsMsg").textContent = text; }
 

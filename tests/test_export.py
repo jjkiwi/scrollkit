@@ -91,3 +91,26 @@ def test_official_export_streams(tmp_path, monkeypatch):
     out = export_official(s, tmp_path / "out", date="20261218")
     g = zarr.open_group(LocalStore(out / "inklabels.zarr"), mode="r")
     assert g["0"][8500, 10] == 255
+
+
+def _everywhere(r0, r1):
+    return np.ones((r1 - r0, 700), bool)
+
+
+def test_auto_notink_never_overrides_hand_ink(tmp_path, labels):
+    out = export_official(labels, tmp_path / "out", date="20261218", extra_notink=_everywhere)
+    ink0 = zarr.open_group(LocalStore(out / "inklabels.zarr"), mode="r")["0"][:]
+    sup0 = zarr.open_group(LocalStore(out / "supervision.zarr"), mode="r")["0"][:]
+    np.testing.assert_array_equal(ink0, labels.ink_array()[:])   # ink stays ink
+    assert (sup0 == 255).all()                                    # everything else becomes supervised not-ink
+    png = export_png(labels, tmp_path / "png", extra_notink=_everywhere)
+    notink = np.asarray(Image.open(png / "notink.png"))
+    ink = labels.ink_array()[:] > 0
+    assert (notink[ink] == 0).all() and (notink[~ink] == 255).all()
+
+
+def test_auto_notink_off_by_default(tmp_path, labels):
+    out = export_official(labels, tmp_path / "out", date="20261218")
+    sup0 = zarr.open_group(LocalStore(out / "supervision.zarr"), mode="r")["0"][:]
+    expected = ((labels.ink_array()[:] > 0) | (labels.notink_array()[:] > 0)).astype(np.uint8) * 255
+    np.testing.assert_array_equal(sup0, expected)

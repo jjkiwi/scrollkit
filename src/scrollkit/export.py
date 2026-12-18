@@ -5,6 +5,7 @@ import datetime as _dt
 import json
 import re
 from pathlib import Path
+from typing import Callable
 
 import numpy as np
 import zarr
@@ -13,6 +14,9 @@ from zarr.codecs import BloscCodec
 from zarr.storage import LocalStore
 
 from .labels import LabelStore
+
+# rows [r0, r1) of level 0 -> bool mask of automatic not-ink (never applied over hand ink)
+ExtraNotInk = Callable[[int, int], np.ndarray]
 
 LEVELS = 6
 STRIP = 4096
@@ -81,7 +85,7 @@ def _write_pyramid(out: Path, name: str, um: float, shape, strip_fn) -> None:
 
 
 def export_official(store: LabelStore, out_root: Path, date: str | None = None,
-                    volume_res_tag: str | None = None) -> Path:
+                    volume_res_tag: str | None = None, extra_notink: ExtraNotInk | None = None) -> Path:
     date = date or _dt.date.today().strftime("%Y%m%d")
     tag = volume_res_tag or res_tag(store.volume)
     um = voxel_um(store.volume)
@@ -94,7 +98,10 @@ def export_official(store: LabelStore, out_root: Path, date: str | None = None,
 
     def sup_strip(r0, r1):
         a, b = np.asarray(ink[r0:r1]), np.asarray(notink[r0:r1])
-        return (((a > 0) | (b > 0)) * 255).astype(np.uint8)
+        sup = (a > 0) | (b > 0)
+        if extra_notink is not None:
+            sup |= extra_notink(r0, r1)  # ink pixels are supervised already, so hand ink always wins
+        return (sup * 255).astype(np.uint8)
 
     _write_pyramid(out / "inklabels.zarr", "inklabels", um, store.shape, ink_strip)
     _write_pyramid(out / "supervision.zarr", "supervision", um, store.shape, sup_strip)
@@ -104,7 +111,7 @@ def export_official(store: LabelStore, out_root: Path, date: str | None = None,
     return out
 
 
-def export_png(store: LabelStore, out_dir: Path) -> Path:
+def export_png(store: LabelStore, out_dir: Path, extra_notink: ExtraNotInk | None = None) -> Path:
     h, w = store.shape
     if h * w > PNG_MAX_PIXELS:
         raise ValueError(
@@ -114,6 +121,8 @@ def export_png(store: LabelStore, out_dir: Path) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     ink = np.asarray(store.ink_array()[:], dtype=np.uint8)
     notink = np.asarray(store.notink_array()[:], dtype=np.uint8)
+    if extra_notink is not None:
+        notink = np.where(extra_notink(0, h) & (ink == 0), 255, notink).astype(np.uint8)
     Image.fromarray(ink).save(out / "inklabels.png")
     Image.fromarray(notink).save(out / "notink.png")
     Image.fromarray((((ink > 0) | (notink > 0)) * 255).astype(np.uint8)).save(out / "mask.png")

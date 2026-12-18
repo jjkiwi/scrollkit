@@ -49,6 +49,7 @@ class Annotations(BaseModel):
     stamps: list[Stamp] = Field(default_factory=list, max_length=MAX_ITEMS)
     lines: list[Line] = Field(default_factory=list, max_length=MAX_ITEMS)
     pins: list[Pin] = Field(default_factory=list, max_length=MAX_ITEMS)
+    auto_notink: bool = False  # export the space between detected text lines as not-ink
 
 
 def load(folder: Path) -> Annotations:

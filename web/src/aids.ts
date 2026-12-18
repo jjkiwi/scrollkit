@@ -1,5 +1,5 @@
-import type { Annotations, GuideLine, Pin } from "./api";
-import { mmToImagePx, nearestAid, parallelLines, scaleBar } from "./aidsmath";
+import type { Annotations, GuideLine, Pin, LineModelJson } from "./api";
+import { mmToImagePx, nearestAid, parallelLines, polylineToGuides, scaleBar } from "./aidsmath";
 import type { Tool } from "./brush";
 import type { Viewer } from "./viewer";
 
@@ -21,6 +21,9 @@ export class Aids {
   voxelUm: number | null = null;
   params: AidParams = { letter: "Τ", heightMm: 2.5, spacingMm: 4.6, count: 8, visible: true };
   doc: Annotations = { stamps: [], lines: [], pins: [] };
+  /** Detected text lines, drawn as shaded bands when `shadeBands` is on. */
+  bands: LineModelJson | null = null;
+  shadeBands = true;
   private ctx: CanvasRenderingContext2D;
   private cursor: [number, number] | null = null;
   private drag: { from: [number, number]; to: [number, number] } | null = null;
@@ -131,7 +134,15 @@ export class Aids {
   }
 
   /** Removes templates and guide lines; place pins are kept. */
-  clearAll(): void { this.doc = { stamps: [], lines: [], pins: this.doc.pins }; this.commit(); }
+  clearAll(): void { this.doc = { ...this.doc, stamps: [], lines: [] }; this.commit(); }
+
+  /** Adds detected text lines as guide lines (one segment per polyline step). */
+  addGuides(polylines: [number, number][][]): void {
+    for (const p of polylines) this.doc.lines.push(...polylineToGuides(p, newId));
+    this.commit();
+  }
+
+  setAutoNotink(on: boolean): void { this.doc.auto_notink = on; this.commit(); }
 
   // ---------- drawing ----------
   draw(): void {
@@ -140,6 +151,7 @@ export class Aids {
     if (!this.voxelUm || !this.viewer.ready()) return;
     const k = this.viewer.imagePxPerScreenPx();
     if (this.params.visible) {
+      if (this.bands && this.shadeBands) this.shade(this.bands, k);
       for (const l of this.doc.lines) this.line(l);
       for (const s of this.doc.stamps) {
         const [sx, sy] = this.viewer.toScreen(s.x, s.y);
@@ -154,6 +166,20 @@ export class Aids {
       this.glyph(this.params.letter, this.cursor[0], this.cursor[1], mmToImagePx(this.params.heightMm, this.voxelUm) / k, COLOR, "", true);
     }
     this.bar(k);
+  }
+
+  private shade(m: LineModelJson, k: number): void {
+    const c = this.ctx;
+    c.save();
+    c.strokeStyle = "rgba(80, 140, 230, 0.16)";
+    c.lineWidth = Math.max(2, (2 * m.half) / k);
+    c.lineCap = "butt"; c.lineJoin = "round";
+    for (const line of m.lines) {
+      c.beginPath();
+      line.forEach(([x, y], i) => { const [sx, sy] = this.viewer.toScreen(x, y); if (i) c.lineTo(sx, sy); else c.moveTo(sx, sy); });
+      c.stroke();
+    }
+    c.restore();
   }
 
   /** Map-pin marker; pins seen on another layer are drawn faded. */

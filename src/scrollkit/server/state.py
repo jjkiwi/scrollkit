@@ -1,22 +1,61 @@
 """Keeps opened volumes, overlays and label stores so tiles do not reopen them."""
 from __future__ import annotations
 
+import json
 import threading
 from collections import OrderedDict
+from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Callable
+
+import numpy as np
 
 from ..cache import open_remote_store
 from ..catalog import Catalog, SegmentInfo
 from ..config import Settings
 from ..labels import LabelStore
 from ..predictions import PredictionOverlay
-from ..volume import SurfaceVolume
+from .. import consensus as cs
+from ..textlines import LineModel, background_threshold, band_masks, find_lines, from_json, to_json
+from ..volume import TILE, SurfaceVolume
 
 MAX_OPEN = 8
+LINE_LEVEL = 3   # pyramid level the text-line model is computed on (1/8)
 
 
 class NotFound(LookupError):
     pass
+
+
+class Conflict(Exception):
+    """The request is valid but the data needed for it is missing (-> 409)."""
+
+
+@dataclass
+class LineState:
+    model: LineModel
+    scale: int                       # level-0 px per analysed px
+    mean: np.ndarray                 # consensus mean at the analysed level
+    band: np.ndarray
+    inter: np.ndarray
+    thresholds: dict = field(default_factory=dict)
+    lock: threading.Lock = field(default_factory=threading.Lock)
+
+    def threshold(self, q: float) -> np.ndarray:
+        q = round(float(q), 4)
+        with self.lock:
+            if q not in self.thresholds:
+                cell = max(32, int(round(150 * 8 / self.scale)))
+                if len(self.thresholds) > 4:
+                    self.thresholds.clear()
+                self.thresholds[q] = background_threshold(self.mean, self.inter, q, cell)
+            return self.thresholds[q]
+
+    def rows(self, ys: np.ndarray, xs: np.ndarray, a: np.ndarray) -> np.ndarray:
+        """Sample an analysed-resolution array at level-0 pixel rows/cols."""
+        ay = np.minimum(ys // self.scale, a.shape[0] - 1)
+        ax = np.minimum(xs // self.scale, a.shape[1] - 1)
+        return a[np.ix_(ay, ax)]
 
 
 class _LRU:
@@ -45,7 +84,9 @@ class AppState:
         self._volumes = _LRU(MAX_OPEN)
         self._preds = _LRU(MAX_OPEN)
         self._labels = _LRU(MAX_OPEN)
+        self._lines = _LRU(MAX_OPEN)
         self._make_lock = threading.Lock()
+        self._lines_lock = threading.Lock()
 
     def segment(self, scroll: str, segment: str) -> SegmentInfo:
         info = self.catalog.describe(scroll, segment)
@@ -77,8 +118,42 @@ class AppState:
     def all_predictions(self, scroll: str, segment: str, volume: str) -> list[PredictionOverlay]:
         info = self.segment(scroll, segment)
         if not info.predictions:
-            raise NotFound(f"segment {scroll}/{segment} has no ink predictions")
+            raise Conflict(f"segment {scroll}/{segment} has no ink predictions")
         return [self.prediction(scroll, segment, volume, p.name) for p in info.predictions]
+
+    def line_state(self, scroll: str, segment: str, volume: str) -> LineState:
+        """Text-line model of a segment from the mean of all its predictions (computed once, cached)."""
+        def make():
+            from ..export import voxel_um
+            preds = self.all_predictions(scroll, segment, volume)
+            vol = self.volume(scroll, segment, volume)
+            level = min(LINE_LEVEL, len(vol.levels) - 1)
+            _, h, w = vol.levels[level]
+            mean = np.zeros((h, w), np.uint8)
+            for ty in range(-(-h // TILE)):
+                for tx in range(-(-w // TILE)):
+                    t = cs.mean_map(cs.stack(preds, level, ty, tx))
+                    y0, x0 = ty * TILE, tx * TILE
+                    mean[y0 : y0 + TILE, x0 : x0 + TILE] = t[: h - y0, : w - x0]
+            mid = vol.depth // 2
+            valid = vol.read(level, slice(mid, mid + 1), slice(0, h), slice(0, w))[0] > 0
+            scale = 2**level
+            path = Path(self.settings.cache_dir) / "textlines" / scroll / segment / f"{volume}.json"
+            if path.exists():
+                model = from_json(json.loads(path.read_text()))
+            else:
+                try:
+                    um = voxel_um(volume)
+                except ValueError:
+                    um = 7.91
+                model = find_lines(mean, valid, scale=scale, voxel_um=um)
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_text(json.dumps(to_json(model)))
+            band, inter = band_masks(model, mean.shape, scale, valid)
+            return LineState(model, scale, mean, band, inter)
+
+        with self._lines_lock:
+            return self._lines.get_or_create((scroll, segment, volume), make)
 
     def labels(self, scroll: str, segment: str, volume: str) -> LabelStore:
         def make():

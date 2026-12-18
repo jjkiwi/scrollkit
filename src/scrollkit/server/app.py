@@ -5,6 +5,7 @@ from dataclasses import asdict
 from pathlib import Path
 from typing import Literal
 
+import numpy as np
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
@@ -16,9 +17,10 @@ from .. import export as ex
 from ..cache import get_cache
 from ..config import Settings
 from ..imaging import encode_png_rgba, encode_webp
-from ..predictions import colorize
-from ..volume import render_tile
-from .state import AppState, NotFound
+from ..predictions import INK_RGB, colorize
+from ..textlines import to_json
+from ..volume import TILE, render_tile
+from .state import AppState, Conflict, NotFound
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 PLACEHOLDER = "<!doctype html><html><body><h1>scrollkit</h1><p>Frontend not built.</p></body></html>"
@@ -44,6 +46,10 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
     async def _nf(_: Request, e: NotFound):
         return JSONResponse({"detail": str(e)}, status_code=404)
 
+    @app.exception_handler(Conflict)
+    async def _cf(_: Request, e: Conflict):
+        return JSONResponse({"detail": str(e)}, status_code=409)
+
     @app.exception_handler(ValueError)
     async def _ve(_: Request, e: ValueError):
         return JSONResponse({"detail": str(e)}, status_code=422)
@@ -60,7 +66,8 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
     def segment(scroll: str, segment: str):
         info = st.segment(scroll, segment)
         out = asdict(info)
-        out["virtual_predictions"] = ["@agree", "@dispute"] if len(info.predictions) >= 2 else []
+        n = len(info.predictions)
+        out["virtual_predictions"] = (["@agree", "@dispute"] if n >= 2 else []) + (["@lines"] if n else [])
         for v in out["volumes"]:
             vol = st.volume(scroll, segment, v["name"])
             v["levels"] = [list(l) for l in vol.levels]
@@ -81,21 +88,41 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
 
     @app.get("/api/tiles/pred/{scroll}/{segment}/{volume}/{pred}/{level}/{ty}/{tx}.png")
     def pred_tile(scroll: str, segment: str, volume: str, pred: str, level: int, ty: int, tx: int,
-                  threshold: int = 128):
+                  threshold: int = 128, q: float = 0.98):
         if pred.startswith("@"):
-            rgba = _virtual_pred(scroll, segment, volume, pred, level, ty, tx, threshold)
+            rgba = _virtual_pred(scroll, segment, volume, pred, level, ty, tx, threshold, q)
         else:
             ov = st.prediction(scroll, segment, volume, pred)
             rgba = colorize(ov.tile(level, ty, tx), threshold)
         return Response(encode_png_rgba(rgba), media_type="image/png",
                         headers={"Cache-Control": "max-age=86400"})
 
-    def _virtual_pred(scroll, segment, volume, pred, level, ty, tx, threshold):
+    def _virtual_pred(scroll, segment, volume, pred, level, ty, tx, threshold, q):
+        if pred == "@lines":
+            return _lines_tile(scroll, segment, volume, level, ty, tx, q)
         render = {"@agree": cs.agreement_rgba, "@dispute": cs.dispute_rgba, "@mean": cs.mean_rgba}.get(pred)
         if render is None:
             raise NotFound(f"unknown combined prediction {pred}")
         s = cs.stack(st.all_predictions(scroll, segment, volume), level, ty, tx)
         return render(s, threshold)
+
+    def _lines_tile(scroll, segment, volume, level, ty, tx, q):
+        if not 0.5 <= q < 1.0:
+            raise ValueError("q must be in [0.5, 1)")
+        ls = st.line_state(scroll, segment, volume)
+        mean = cs.mean_map(cs.stack(st.all_predictions(scroll, segment, volume), level, ty, tx))
+        f = 2**level
+        ys = (ty * TILE + np.arange(TILE)) * f
+        xs = (tx * TILE + np.arange(TILE)) * f
+        keep = ls.rows(ys, xs, ls.band) & (mean > ls.rows(ys, xs, ls.threshold(q)))
+        rgba = np.zeros((TILE, TILE, 4), np.uint8)
+        rgba[keep, 0], rgba[keep, 1], rgba[keep, 2] = INK_RGB
+        rgba[keep, 3] = np.maximum(mean[keep], 170)
+        return rgba
+
+    @app.get("/api/textlines/{scroll}/{segment}/{volume}")
+    def textlines(scroll: str, segment: str, volume: str):
+        return to_json(st.line_state(scroll, segment, volume).model)
 
     @app.get("/api/tiles/labels/{scroll}/{segment}/{volume}/{level}/{ty}/{tx}.png")
     def label_tile(scroll: str, segment: str, volume: str, level: int, ty: int, tx: int, v: int = 0):
@@ -119,7 +146,13 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
     def export(scroll: str, segment: str, volume: str, body: ExportIn):
         ls = st.labels(scroll, segment, volume)
         root = Path(settings.labels_dir) / "_exports" / scroll
-        path = ex.export_official(ls, root) if body.format == "official" else ex.export_png(ls, root / "png")
+        extra = None
+        if ann.load(_ann_dir(scroll, segment, volume)).auto_notink:
+            lst = st.line_state(scroll, segment, volume)
+            xs = np.arange(ls.shape[1])
+            extra = lambda r0, r1: lst.rows(np.arange(r0, r1), xs, lst.inter)  # noqa: E731
+        path = (ex.export_official(ls, root, extra_notink=extra) if body.format == "official"
+                else ex.export_png(ls, root / "png", extra_notink=extra))
         return {"path": str(path)}
 
     def _ann_dir(scroll: str, segment: str, volume: str) -> Path:

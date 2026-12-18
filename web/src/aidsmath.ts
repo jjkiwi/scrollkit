@@ -61,3 +61,13 @@ export function nearestAid(doc: Annotations, x: number, y: number, maxDist: numb
   }
   return best;
 }
+
+/** A detected text line (polyline in image px) as consecutive guide-line segments. */
+export function polylineToGuides(points: [number, number][], newId: () => string): GuideLine[] {
+  const out: GuideLine[] = [];
+  for (let i = 1; i < points.length; i++) {
+    const [x0, y0] = points[i - 1], [x1, y1] = points[i];
+    out.push({ id: newId(), x0, y0, x1, y1 });
+  }
+  return out;
+}

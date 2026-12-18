@@ -49,6 +49,9 @@ const panel = new Panel($("panel"), {
   aids: (p) => { aids.params = p; aids.draw(); },
   repeatLine: () => { if (!aids.repeatLastLine()) panel.aidsMessage("Draw a line first (L, then drag along a row of text)."); },
   clearAids: () => aids.clearAll(),
+  detectLines: () => detectLines(),
+  shadeBands: (on) => { aids.shadeBands = on; aids.draw(); },
+  autoNotink: (on) => aids.setAutoNotink(on),
   goToPin: (id) => {
     const p = aids.doc.pins.find((q) => q.id === id);
     if (!p) return;
@@ -114,14 +117,21 @@ async function chooseVolume(name: string, layer?: number, at?: { x: number; y: n
   const preds = seg.predictions;
   const preferred = preds.find((p) => p.volume_hint === vol!.name)?.name ?? null;
   const virtual = seg.virtual_predictions ?? [];
-  panel.setPredictions(preds, virtual.length ? virtual[0] : preferred, virtual);
+  panel.setPredictions(preds, virtual.includes("@agree") ? "@agree" : preferred, virtual);
   status("");
   aids.setDoc({ stamps: [], lines: [], pins: [] }, null);
   panel.setPins([]);
   await viewer.open(base, vol, panel.state.view, panel.state.pred);
   const voxelUm = vol.voxel_um ?? voxelFromName(vol.name);
   aids.setDoc({ stamps: [], lines: [], pins: [] }, voxelUm);
-  try { aids.setDoc(await api.annotations(base), voxelUm); panel.setPins(aids.doc.pins); panel.aidsMessage(""); }
+  aids.bands = null;
+  panel.linesMessage("");
+  try {
+    aids.setDoc(await api.annotations(base), voxelUm);
+    panel.setPins(aids.doc.pins);
+    panel.setAutoNotink(!!aids.doc.auto_notink);
+    panel.aidsMessage("");
+  }
   catch (e) {
     const msg = (e as Error).message;
     panel.aidsMessage(e instanceof HttpError && e.status === 404
@@ -186,3 +196,19 @@ setInterval(cacheMeter, 10_000);
     await chooseScroll(scroll, DEFAULT.g);
   }
 })().catch((e) => status(String(e)));
+
+async function detectLines(): Promise<void> {
+  if (!vol) return;
+  panel.linesMessage("Detecting text lines… (the first time downloads every prediction of the segment)");
+  try {
+    const m = await api.textlines(base);
+    aids.bands = m;
+    aids.shadeBands = panel.shadeBandsOn();
+    aids.addGuides(m.lines);
+    const um = vol.voxel_um ?? voxelFromName(vol.name);
+    const mm = um ? ` · spacing ${(m.period * um / 1000).toFixed(2)} mm` : "";
+    panel.linesMessage(`${m.lines.length} line pieces${mm}. Delete wrong ones with Shift+click; pick "Lines: strongest hits" above.`);
+  } catch (e) {
+    panel.linesMessage("Could not detect lines: " + (e as Error).message);
+  }
+}

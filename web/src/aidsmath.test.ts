@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { mmToImagePx, nearestAid, parallelLines, scaleBar } from "./aidsmath";
+import { mmToImagePx, polylineToGuides, nearestAid, parallelLines, scaleBar } from "./aidsmath";
 
 describe("mmToImagePx", () => {
   it("converts millimetres to level-0 pixels of a 7.91 um scan", () => {
@@ -55,5 +55,20 @@ describe("nearestAid", () => {
   it("ignores points beyond the line's ends and far away", () => {
     expect(nearestAid(doc, 1100, 500, 20)).toBeNull();
     expect(nearestAid(doc, 300, 300, 20)).toBeNull();
+  });
+});
+
+describe("polylineToGuides", () => {
+  it("turns an n-point polyline into n-1 guide lines with fresh ids", () => {
+    let i = 0;
+    const g = polylineToGuides([[0, 10], [100, 12], [200, 11], [300, 15]], () => `id${i++}`);
+    expect(g).toEqual([
+      { id: "id0", x0: 0, y0: 10, x1: 100, y1: 12 },
+      { id: "id1", x0: 100, y0: 12, x1: 200, y1: 11 },
+      { id: "id2", x0: 200, y0: 11, x1: 300, y1: 15 },
+    ]);
+  });
+  it("ignores a single point", () => {
+    expect(polylineToGuides([[5, 5]], () => "x")).toEqual([]);
   });
 });

@@ -147,12 +147,12 @@ def test_segment_info_reports_voxel_size(client):
 
 
 def test_annotations_start_empty(client):
-    assert client.get(ANN).json() == {"stamps": [], "lines": [], "pins": []}
+    assert client.get(ANN).json() == {"stamps": [], "lines": [], "pins": [], "auto_notink": False}
 
 
 def test_annotations_roundtrip_and_live_next_to_labels(client, tmp_path):
     assert client.put(ANN, json=DOC).status_code == 200
-    assert client.get(ANN).json() == DOC
+    assert client.get(ANN).json() == dict(DOC, auto_notink=False)
     assert (tmp_path / "labels" / "S" / "seg" / VOL / "annotations.json").is_file()
 
 
@@ -165,7 +165,7 @@ def test_annotations_reject_bad_input(client):
     assert client.put(ANN, json=too_many).status_code == 422
     bad_layer = {"stamps": [], "lines": [], "pins": [dict(DOC["pins"][0], layer=-1)]}
     assert client.put(ANN, json=bad_layer).status_code == 422
-    assert client.get(ANN).json() == {"stamps": [], "lines": [], "pins": []}
+    assert client.get(ANN).json() == {"stamps": [], "lines": [], "pins": [], "auto_notink": False}
 
 
 def test_annotations_written_before_pins_existed_still_load(client, tmp_path):
@@ -209,5 +209,85 @@ def test_virtual_prediction_tiles(client2):
 
 
 def test_virtual_predictions_offered_only_with_two_maps(client, client2):
-    assert client2.get("/api/segments/S/seg").json()["virtual_predictions"] == ["@agree", "@dispute"]
-    assert client.get("/api/segments/S/seg").json()["virtual_predictions"] == []
+    assert client2.get("/api/segments/S/seg").json()["virtual_predictions"] == ["@agree", "@dispute", "@lines"]
+    assert client.get("/api/segments/S/seg").json()["virtual_predictions"] == ["@lines"]
+
+
+@pytest.fixture
+def lines_client(tmp_path, v2_volume_store, monkeypatch):
+    """Predictions: strong blobs on rows 150 and 450, weak noise elsewhere; line model fixed by the test."""
+    from scrollkit import textlines
+    from scrollkit.server import state as state_mod
+    bucket = tmp_path / "bucket3"
+    bucket.mkdir()
+    rng = np.random.default_rng(0)
+    pred = rng.integers(1, 60, size=(600, 700)).astype(np.uint8)
+    pred[140:160, 100:600] = 220
+    pred[440:460, 100:600] = 220
+    pred[300, 350] = 120          # between the lines: noise that must disappear
+    tifffile.imwrite(bucket / "p.tif", pred, tile=(64, 64), compression="zlib")
+    calls = []
+    model = textlines.LineModel(period=300.0, half=60.0, scale=1,
+                                lines=[[(0.0, 150.0), (700.0, 150.0)], [(0.0, 450.0), (700.0, 450.0)]])
+
+    def fake_find_lines(img, valid, scale=8, voxel_um=7.91):
+        calls.append(img.shape)
+        return model
+    monkeypatch.setattr(state_mod, "find_lines", fake_find_lines)
+    monkeypatch.setattr(state_mod, "LINE_LEVEL", 0)
+    s = Settings(cache_dir=tmp_path / "cache3", labels_dir=tmp_path / "labels3",
+                 cache_limit_bytes=10**9, bucket=str(bucket).replace("\\", "/"))
+    app = create_app(s, catalog=FakeCatalog(bucket), store_opener=lambda settings, path: v2_volume_store)
+    return TestClient(app), calls
+
+
+def test_textlines_endpoint_returns_lines(lines_client):
+    c, _ = lines_client
+    r = c.get(f"/api/textlines/S/seg/{VOL}")
+    assert r.status_code == 200
+    j = r.json()
+    assert j["period"] == 300.0 and len(j["lines"]) == 2
+
+
+def test_textlines_cached(lines_client):
+    c, calls = lines_client
+    c.get(f"/api/textlines/S/seg/{VOL}")
+    c.get(f"/api/textlines/S/seg/{VOL}")
+    c.get(f"/api/tiles/pred/S/seg/{VOL}/@lines/0/1/1.png?q=0.98")
+    assert len(calls) == 1
+
+
+def test_lines_overlay_hides_interline_noise(lines_client):
+    import io
+    from PIL import Image
+    c, _ = lines_client
+    r = c.get(f"/api/tiles/pred/S/seg/{VOL}/@lines/0/1/1.png?q=0.98")   # tile covers rows/cols 256..511
+    assert r.status_code == 200
+    a = np.asarray(Image.open(io.BytesIO(r.content)))[..., 3]
+    assert a[300 - 256, 350 - 256] == 0          # interline noise gone
+    assert a[450 - 256, 400 - 256] > 0           # strong pixel in a band kept
+
+
+def test_textlines_without_predictions_is_409(tmp_path, v2_volume_store):
+    s = Settings(cache_dir=tmp_path / "c4", labels_dir=tmp_path / "l4", cache_limit_bytes=10**9,
+                 bucket=str(tmp_path).replace("\\", "/"))
+    app = create_app(s, catalog=FakeCatalog(tmp_path, ()), store_opener=lambda settings, path: v2_volume_store)
+    assert TestClient(app).get(f"/api/textlines/S/seg/{VOL}").status_code == 409
+
+
+def test_export_uses_interline_as_notink_when_enabled(lines_client):
+    import io
+    from pathlib import Path
+    from PIL import Image
+    c, _ = lines_client
+    url = f"/api/annotations/S/seg/{VOL}"
+    doc = c.get(url).json()
+    assert doc["auto_notink"] is False
+    out = Path(c.post(f"{LBL}/export", json={"format": "png"}).json()["path"])
+    assert (np.asarray(Image.open(out / "notink.png")) == 0).all()
+    doc["auto_notink"] = True
+    assert c.put(url, json=doc).status_code == 200
+    out = Path(c.post(f"{LBL}/export", json={"format": "png"}).json()["path"])
+    notink = np.asarray(Image.open(out / "notink.png"))
+    assert notink[300, 350] == 255      # middle of the gap between the lines
+    assert notink[150, 350] == 0        # on a line
