@@ -2,7 +2,7 @@ import OpenSeadragon from "openseadragon";
 import type { VolumeInfo } from "./api";
 
 export type Mode = "single" | "max" | "mean" | "diff";
-export interface ViewParams { layer: number; mode: Mode; radius: number; lo: number; hi: number; fiber: number; fibermode: "axes" | "learned"; }
+export interface ViewParams { layer: number; mode: Mode; radius: number; lo: number; hi: number; fiber: number; fibermode: "axes" | "learned"; deep: number | null; }
 export interface PredParams { name: string | null; visible: boolean; opacity: number; threshold: number; q: number; }
 
 const TILE = 256;
@@ -77,6 +77,12 @@ export class Viewer {
 
   async setView(p: ViewParams): Promise<void> {
     this.view = p;
+    if (p.deep !== null) {
+      const dq = `offset=${p.deep}&lo=${p.lo}&hi=${p.hi}`;
+      await this.add("volume", (l, y, x) => `api/tiles/deep/${this.base}/${l}/${y}/${x}.webp?${dq}`, 0);
+      await this.syncAlt();
+      return;
+    }
     const diff = p.mode === "diff" && this.other;
     const q = this.query(p, diff ? "diff" : p.mode === "diff" ? "single" : p.mode) + (diff ? `&other=${encodeURIComponent(this.other!.name)}` : "");
     await this.add("volume", (l, y, x) => `api/tiles/volume/${this.base}/${l}/${y}/${x}.webp?${q}`, 0);
@@ -98,6 +104,13 @@ export class Viewer {
     this.other = other;
     this.blinking = false;
     await this.syncAlt();
+  }
+
+  /** Mirror the whole view left-right (to read ink offset onto the neighbouring wrap). */
+  toggleMirror(): boolean {
+    const vp = this.osd.viewport as unknown as { getFlip(): boolean; setFlip(f: boolean): void };
+    vp.setFlip(!vp.getFlip());
+    return vp.getFlip();
   }
 
   /** Swap instantly between this scan and the other one; returns true while the other is shown. */

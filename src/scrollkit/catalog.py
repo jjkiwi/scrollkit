@@ -112,3 +112,25 @@ def load_tifxyz(fs, path: str) -> Tifxyz:
     meta = json.loads(fs.cat_file(f"{path}/meta.json"))
     arrs = [tifffile.imread(io.BytesIO(fs.cat_file(f"{path}/{c}.tif"))) for c in "xyz"]
     return Tifxyz(*arrs, meta=meta)
+
+
+def _volume_id(volume_name: str) -> str | None:
+    import re
+    m = re.search(r"volume-(\d{14})", volume_name) or re.match(r"(\d{14})-", volume_name)
+    return m.group(1) if m else None
+
+
+def mesh_for(info: SegmentInfo, volume_name: str) -> str | None:
+    """The segment mesh made on the same scan as this surface volume (matched on the 14-digit scan id)."""
+    vid = _volume_id(volume_name)
+    if not vid:
+        return None
+    return next((m for m in info.meshes if f"-on-{vid}-" in m), None)
+
+
+def scroll_volume_for(volumes: list[VolumeInfo], volume_name: str) -> VolumeInfo | None:
+    """The whole-scroll volume of the same scan (skipping `.vcd3d` encodings)."""
+    vid = _volume_id(volume_name)
+    if not vid:
+        return None
+    return next((v for v in volumes if v.name.startswith(f"{vid}-") and not v.name.endswith(".vcd3d")), None)

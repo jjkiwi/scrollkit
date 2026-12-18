@@ -1,4 +1,4 @@
-export interface VolumeInfo { name: string; path: string; levels: [number, number, number][]; depth: number; voxel_um: number | null; comparable?: string[]; }
+export interface VolumeInfo { name: string; path: string; levels: [number, number, number][]; depth: number; voxel_um: number | null; comparable?: string[]; deep?: boolean; deep_reason?: string | null; }
 export interface PredictionInfo { name: string; path: string; volume_hint: string | null; }
 export interface SegmentInfo { scroll: string; segment: string; volumes: VolumeInfo[]; predictions: PredictionInfo[]; meshes: string[]; virtual_predictions?: string[]; }
 export type LabelClass = "ink" | "notink" | "erase";

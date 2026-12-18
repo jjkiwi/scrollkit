@@ -27,6 +27,9 @@ export const PANEL_HTML = `
 <label>Layer <span id="layerVal"></span><input id="layer" type="range" min="0" max="0" value="0"></label>
 <label>Projection <select id="mode"><option value="single">single layer</option><option value="max">max of ±r</option><option value="mean">mean of ±r</option><option value="diff" disabled>difference vs other scan</option></select></label>
 <p id="compareMsg" class="msg"></p>
+<label title="Read the scroll's 3D scan along this surface, beyond the 33 layers (to the neighbouring wrap)"><input id="deepOn" type="checkbox"> read from 3D scan</label>
+<label>Offset <span id="deepVal"></span> voxels<input id="deep" type="range" min="-60" max="60" value="0"></label>
+<p id="deepMsg" class="msg"></p>
 <label>r = <span id="radiusVal"></span><input id="radius" type="range" min="1" max="8" value="2"></label>
 <h3>Contrast</h3>
 <label>Low <span id="loVal"></span><input id="lo" type="range" min="0" max="254" value="0"></label>
@@ -74,11 +77,11 @@ export const PANEL_HTML = `
 <div class="row"><button id="expOfficial">Official (zarr)</button><button id="expPng">PNG</button></div>
 <p id="exportMsg" class="msg"></p>
 <h3>Keys</h3>
-<p class="keys">[ ] layer · F fibre filter · B blink scans · 1 ink · 2 not ink · E erase · V pan · G letter · L line · K place pin · Shift+click delete aid · Space+drag pan · Ctrl+Z undo · P prediction</p>`;
+<p class="keys">[ ] layer · F fibre filter · B blink scans · M mirror · 1 ink · 2 not ink · E erase · V pan · G letter · L line · K place pin · Shift+click delete aid · Space+drag pan · Ctrl+Z undo · P prediction</p>`;
 
 export class Panel {
   state: PanelState = {
-    view: { layer: 0, mode: "single", radius: 2, lo: 0, hi: 255, fiber: 0, fibermode: "axes" },
+    view: { layer: 0, mode: "single", radius: 2, lo: 0, hi: 255, fiber: 0, fibermode: "axes", deep: null },
     pred: { name: null, visible: true, opacity: 0.6, threshold: 128, q: 0.98 },
     labelsVisible: true,
     tool: "pan",
@@ -89,7 +92,7 @@ export class Panel {
 
   constructor(private root: HTMLElement, private ev: PanelEvents) {
     root.innerHTML = PANEL_HTML;
-    const viewInputs = ["layer", "mode", "radius", "lo", "hi", "fiberOn", "fiber", "fiberMode"];
+    const viewInputs = ["layer", "mode", "radius", "lo", "hi", "fiberOn", "fiber", "fiberMode", "deepOn", "deep"];
     viewInputs.forEach((id) => this.$(id).addEventListener("input", () => this.readView(true)));
     ["predOn", "pred", "thr", "q"].forEach((id) => this.$(id).addEventListener("input", () => this.readPred(false)));
     this.$("predOpacity").addEventListener("input", () => this.readPred(true));
@@ -131,6 +134,8 @@ export class Panel {
     this.$("qVal").textContent = (100 - this.state.pred.q * 100).toFixed(1);
     this.$<HTMLInputElement>("radius").disabled = v.mode === "single";
     this.$("fiberVal").textContent = this.$<HTMLInputElement>("fiber").value;
+    const d = +this.$<HTMLInputElement>("deep").value;
+    this.$("deepVal").textContent = `${d > 0 ? "+" : ""}${d} (≈ layer ${16 + d})`;
     this.$("aidHVal").textContent = this.state.aids.heightMm.toFixed(1);
   }
 
@@ -142,6 +147,7 @@ export class Panel {
     this.state.view = {
       layer: n("layer"), mode: this.$<HTMLSelectElement>("mode").value as Mode, radius: n("radius"), lo, hi,
       fiber: fiberOn ? n("fiber") : 0, fibermode: this.$<HTMLSelectElement>("fiberMode").value as "axes" | "learned",
+      deep: this.$<HTMLInputElement>("deepOn").checked ? n("deep") : null,
     };
     this.labels();
     if (emit) this.ev.view(this.state.view);
@@ -190,6 +196,13 @@ export class Panel {
     opt.disabled = !other;
     if (!other && this.state.view.mode === "diff") { this.$<HTMLSelectElement>("mode").value = "single"; this.readView(false); }
     this.$("compareMsg").textContent = other ? `Other scan: ${other.replace(/^.*volume-/, "")} · B blinks between scans` : "";
+  }
+
+  setDeep(available: boolean, reason: string | null | undefined): void {
+    const el = this.$<HTMLInputElement>("deepOn");
+    el.disabled = !available;
+    if (!available && el.checked) { el.checked = false; this.readView(false); }
+    this.$("deepMsg").textContent = available ? "" : `3D scan view unavailable: ${reason ?? "unknown"}`;
   }
 
   toggleFiber(): void {

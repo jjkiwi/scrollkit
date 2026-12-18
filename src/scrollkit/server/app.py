@@ -20,7 +20,8 @@ from ..imaging import encode_png_rgba, encode_webp
 from ..predictions import INK_RGB, colorize
 from ..textlines import to_json
 from .. import fibers as fb
-from ..volume import TILE, diff_tile, render_tile
+from ..deep import sample as deep_sample
+from ..volume import TILE, apply_window, diff_tile, render_tile
 from ..volume import project as vol_project
 from .state import AppState, Conflict, NotFound
 
@@ -73,6 +74,8 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
         for v in out["volumes"]:
             vol = st.volume(scroll, segment, v["name"])
             v["levels"] = [list(l) for l in vol.levels]
+            reason = st.deep_reason(scroll, segment, v["name"])
+            v["deep"], v["deep_reason"] = reason is None, reason
             v["comparable"] = [o.name for o in info.volumes
                                if o.name != v["name"] and st.volume(scroll, segment, o.name).levels == vol.levels]
             v["depth"] = vol.depth
@@ -104,6 +107,20 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
         if fiber > 0:
             headers["X-Fiber-Mode"] = used
         return Response(encode_webp(img), media_type="image/webp", headers=headers)
+
+    @app.get("/api/tiles/deep/{scroll}/{segment}/{volume}/{level}/{ty}/{tx}.webp")
+    def deep_tile(scroll: str, segment: str, volume: str, level: int, ty: int, tx: int,
+                  offset: float = 0.0, lo: int = 0, hi: int = 255):
+        if not -60 <= offset <= 60:
+            raise ValueError("offset must be within -60..60 voxels")
+        if lo >= hi:
+            raise ValueError("contrast window needs lo < hi")
+        mesh, levels = st.deep(scroll, segment, volume)
+        xyz, ok = mesh.points(level, ty, tx, offset)
+        img = deep_sample(levels, xyz, ok, min(level, len(levels) - 1))
+        if lo != 0 or hi != 255:
+            img = np.where(img > 0, apply_window(img, lo, hi), 0).astype(np.uint8)
+        return Response(encode_webp(img), media_type="image/webp", headers={"Cache-Control": "max-age=86400"})
 
     bg_cache: dict = {}
 

@@ -314,3 +314,11 @@ def test_diff_requires_same_shape(client2):
     assert client2.get(f"{BASE}/0/1/1.webp?layer=5&mode=diff").status_code == 422
     info = client2.get("/api/segments/S/seg").json()
     assert info["volumes"][0]["comparable"] == []      # only one volume in the fake segment
+
+
+def test_deep_view_without_mesh_is_409_with_reason(client):
+    v = client.get("/api/segments/S/seg").json()["volumes"][0]
+    assert v["deep"] is False and "mesh" in v["deep_reason"]
+    r = client.get(f"/api/tiles/deep/S/seg/{VOL}/0/0/0.webp?offset=5")
+    assert r.status_code == 409 and "mesh" in r.json()["detail"]
+    assert client.get(f"/api/tiles/deep/S/seg/{VOL}/0/0/0.webp?offset=500").status_code == 422

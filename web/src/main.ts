@@ -123,6 +123,7 @@ async function chooseVolume(name: string, layer?: number, at?: { x: number; y: n
   panel.setPins([]);
   const other = vol.comparable?.[0] ?? null;
   panel.setComparable(other);
+  panel.setDeep(!!vol.deep, vol.deep_reason);
   await viewer.open(base, vol, panel.state.view, panel.state.pred);
   await viewer.setOther(other ? { base: segBase(seg.scroll, seg.segment, other), name: other } : null);
   const voxelUm = vol.voxel_um ?? voxelFromName(vol.name);
@@ -171,6 +172,7 @@ window.addEventListener("keydown", (e) => {
   else if (k === "l") panel.setTool("line");
   else if (k === "k") panel.setTool("pin");
   else if (k === "f") panel.toggleFiber();
+  else if (k === "m") status(viewer.toggleMirror() ? "Mirrored view (M to undo)" : "");
   else if (k === "b") {
     const other = vol?.comparable?.[0];
     if (!other) status("This segment has no other scan to blink to.");

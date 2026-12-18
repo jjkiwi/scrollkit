@@ -88,6 +88,7 @@ class AppState:
         self._make_lock = threading.Lock()
         self._lines_lock = threading.Lock()
         self._stats: dict = {}
+        self._deep = _LRU(2)
 
     def segment(self, scroll: str, segment: str) -> SegmentInfo:
         info = self.catalog.describe(scroll, segment)
@@ -121,6 +122,35 @@ class AppState:
         if not info.predictions:
             raise Conflict(f"segment {scroll}/{segment} has no ink predictions")
         return [self.prediction(scroll, segment, volume, p.name) for p in info.predictions]
+
+    def deep_reason(self, scroll: str, segment: str, volume: str) -> str | None:
+        """Why the deep view is unavailable for this volume, or None if it is available."""
+        from ..catalog import mesh_for, scroll_volume_for
+        info = self.segment(scroll, segment)
+        if not mesh_for(info, volume):
+            return "this scan has no segment mesh"
+        lister = getattr(self.catalog, "list_volumes", None)
+        if lister is None or not scroll_volume_for(lister(scroll), volume):
+            return "the scroll's 3D volume for this scan is not in the bucket"
+        return None
+
+    def deep(self, scroll: str, segment: str, volume: str):
+        """(SurfaceMesh, scroll-volume levels) for reading along the segment surface."""
+        def make():
+            from ..catalog import load_tifxyz, mesh_for, scroll_volume_for
+            from ..deep import SurfaceMesh
+            from ..dicom import open_scroll_volume
+            reason = self.deep_reason(scroll, segment, volume)
+            if reason:
+                raise Conflict(f"deep view unavailable: {reason}")
+            info = self.segment(scroll, segment)
+            root = f"{self.settings.bucket}/{scroll}/segments/{segment}/mesh/{mesh_for(info, volume)}"
+            shape = self.volume(scroll, segment, volume).levels[0][1:]
+            mesh = SurfaceMesh(load_tifxyz(self.catalog.fs, root), shape)
+            sv = scroll_volume_for(self.catalog.list_volumes(scroll), volume)
+            return mesh, open_scroll_volume(self.store_opener(self.settings, sv.path))
+
+        return self._deep.get_or_create((scroll, segment, volume), make)
 
     def layer_stats(self, scroll: str, segment: str, volume: str, layer: int) -> tuple[float, float]:
         from ..volume import layer_stats

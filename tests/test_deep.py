@@ -1,0 +1,66 @@
+import numpy as np
+import pytest
+
+from scrollkit.catalog import SegmentInfo, Tifxyz, VolumeInfo, mesh_for, scroll_volume_for
+from scrollkit.deep import SurfaceMesh, sample
+
+
+def flat_mesh(h=40, w=50, z=100.0, scale=0.05, hole=False):
+    gy, gx = np.mgrid[0:h, 0:w].astype(np.float32)
+    x = gx / scale
+    y = gy / scale
+    zz = np.full_like(x, z)
+    if hole:
+        x[5:10, 5:10] = y[5:10, 5:10] = zz[5:10, 5:10] = -1
+    return Tifxyz(x=x, y=y, z=zz, meta={"scale": [scale, scale]})
+
+
+def test_points_on_flat_mesh():
+    m = SurfaceMesh(flat_mesh(), (800, 1000))
+    p0, v = m.points(0, 0, 0, offset=0)
+    assert v[10:20, 10:20].all()
+    assert np.allclose(p0[v][:, 2], 100.0)
+    assert np.allclose(p0[12, 34, :2], [34, 12], atol=1e-3)     # (x, y) follow the surface pixel
+    p5, _ = m.points(0, 0, 0, offset=5)
+    assert np.allclose(np.abs(p5[v][:, 2] - 100.0), 5.0, atol=1e-3)
+    pm5, _ = m.points(0, 0, 0, offset=-5)
+    assert np.allclose(p5[v][:, 2] - 100.0, -(pm5[v][:, 2] - 100.0), atol=1e-3)   # opposite sides
+
+
+def test_invalid_mesh_points_render_black():
+    m = SurfaceMesh(flat_mesh(hole=True), (800, 1000))
+    p, v = m.points(0, 0, 0, offset=0)
+    assert not v[int(7 / 0.05), int(7 / 0.05)]
+    vol = [np.full((200, 800, 1000), 77, np.uint8)]
+    img = sample(vol, p, v, 0)
+    assert img[int(7 / 0.05), int(7 / 0.05)] == 0 and img[30, 30] == 77
+
+
+def test_sample_outside_volume_is_zero():
+    vol = [np.arange(10 * 10 * 10, dtype=np.uint16).reshape(10, 10, 10).astype(np.uint8)]
+    xyz = np.array([[[2, 3, 4], [50, 3, 4]]], np.float32)       # second point is outside (x = 50)
+    out = sample(vol, xyz, np.ones((1, 2), bool), 0)
+    assert out[0, 0] == vol[0][4, 3, 2] and out[0, 1] == 0
+
+
+def test_sample_at_lower_level_scales_coordinates():
+    lv0 = np.zeros((20, 20, 20), np.uint8)
+    lv1 = np.zeros((10, 10, 10), np.uint8)
+    lv1[5, 4, 3] = 200
+    out = sample([lv0, lv1], np.array([[[6, 8, 10]]], np.float32), np.ones((1, 1), bool), 1)
+    assert out[0, 0] == 200
+
+
+def test_mesh_for_matches_volume_id():
+    info = SegmentInfo("S", "seg", volumes=[VolumeInfo("7.91um-53keV-volume-20241024131838", "p")],
+                       meshes=["seg-on-20241024131839-7.91um.tifxyz", "seg-on-20241024131838-7.91um.tifxyz"])
+    assert mesh_for(info, "7.91um-53keV-volume-20241024131838") == "seg-on-20241024131838-7.91um.tifxyz"
+    assert mesh_for(info, "7.91um-53keV-volume-20261206143101") is None
+
+
+def test_scroll_volume_for_skips_vcd3d():
+    vols = [VolumeInfo("20241024131838-7.910um-53keV-masked-fast-q1-c64-v0.3.2.vcd3d", "a"),
+            VolumeInfo("20241024131838-7.910um-53keV-masked", "b"),
+            VolumeInfo("20241024131839-7.910um-53keV-masked", "c")]
+    assert scroll_volume_for(vols, "7.91um-53keV-volume-20241024131838").path == "b"
+    assert scroll_volume_for(vols, "7.91um-53keV-volume-20990101000000") is None

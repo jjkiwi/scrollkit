@@ -107,3 +107,31 @@ def test_online_dicom_export_of_scroll_volume(settings, tmp_path):
     assert len(series) == 4 and series[0].pixel_array.shape == (64, 64)
     assert float(series[0].PixelSpacing[0]) == pytest.approx(7.91 * 32 / 1000)
     assert series[2].pixel_array.any()  # inside the scroll, not the zero mask
+
+
+def test_online_deep_offset_matches_surface_layers(settings):
+    """Decides deep.SIGN: offset k along the mesh normal must look like surface layer 16 + k."""
+    import numpy as np
+    from zarr.storage import FsspecStore
+
+    from scrollkit.catalog import load_tifxyz, mesh_for, scroll_volume_for
+    from scrollkit.deep import SurfaceMesh, sample
+    from scrollkit.dicom import open_scroll_volume
+    from scrollkit.volume import SurfaceVolume, project
+
+    cat = Catalog(settings)
+    info = cat.describe(DEMO_SCROLL, DEMO_SEG)
+    root = f"{DEMO_SCROLL}/segments/{DEMO_SEG}"
+    mesh = SurfaceMesh(load_tifxyz(cat.fs, f"{settings.bucket}/{root}/mesh/{mesh_for(info, DEMO_VOL)}"), (12600, 13740))
+    sv = scroll_volume_for(cat.list_volumes(DEMO_SCROLL), DEMO_VOL)
+    opts = {"anon": True}
+    levels = open_scroll_volume(FsspecStore.from_url(f"s3://{settings.bucket}/{sv.path}", storage_options=opts, read_only=True))
+    surf = SurfaceVolume.open(FsspecStore.from_url(f"s3://{settings.bucket}/{root}/surface-volumes/{DEMO_VOL}.zarr",
+                                                   storage_options=opts, read_only=True))
+    ty, tx = 5770 // 256, 5500 // 256
+    for k in (-4, 0, 4):
+        xyz, ok = mesh.points(0, ty, tx, offset=k)
+        img = sample(levels, xyz, ok, 0).astype(float)
+        cors = {L: np.corrcoef(img[ok], project(surf, 0, ty * 256, tx * 256, 256, 256, L).astype(float)[ok])[0, 1]
+                for L in (12, 16, 20)}
+        assert max(cors, key=cors.get) == 16 + k and cors[16 + k] > 0.6, (k, cors)
