@@ -19,6 +19,7 @@ dependencies = [
   "Pillow>=10.3",
   "fastapi>=0.110",
   "uvicorn>=0.29",
+  "pydicom>=3.0",
 ]
 
 [project.optional-dependencies]

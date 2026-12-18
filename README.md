@@ -36,6 +36,24 @@ The same settings can come from the environment variables `SCROLLKIT_CACHE_GB`, 
 
 Labels are saved after every stroke to `<labels-dir>/<scroll>/<segment>/<volume>/`. The selected segment, layer and view are kept in the URL, so a reload brings you back to the same spot.
 
+## Open the CT scan in a DICOM viewer
+
+`scrollkit export-dicom` cuts a box out of a scroll's 3D CT volume and writes it as a DICOM CT series
+(one `.dcm` file per slice), ready for RadiAnt, Horos/OsiriX, 3D Slicer or any PACS viewer.
+It reads straight from S3; only the box is downloaded.
+
+```
+scrollkit volumes PHerc0172
+scrollkit export-dicom PHerc0172 --size 512 --out dicom-crop
+scrollkit export-dicom PHerc0172 --level 3 --size 64,838,1138 --out dicom-whole-section
+```
+
+- `--center z,y,x` in full-resolution voxels (default: the middle of the volume); `--size N` or `z,y,x` voxels at `--level`.
+- `--level` 0 is full resolution; each level halves it (level 3 shows a whole cross-section of the scroll).
+- A box is limited to 1024³ voxels (about 2 GB of files); use a higher `--level` for bigger areas.
+- Pixel spacing and slice positions are real millimetres (7.91 µm = 0.00791 mm), so the viewer's ruler is correct.
+- Values are raw scan intensities, not Hounsfield units: the CT window presets (bone, lung) do not apply. A window is set from the data.
+
 ## Limits (December release)
 
 - Only segments with a Zarr surface volume. Older TIFF-stack segments are not supported yet, because they cannot be read in pieces.

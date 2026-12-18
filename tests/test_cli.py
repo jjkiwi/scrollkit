@@ -15,3 +15,12 @@ def test_cli_overrides(tmp_path):
     assert s.cache_limit_bytes == 2 * 1024**3
     assert s.cache_dir == tmp_path / "c" and s.labels_dir == tmp_path / "l"
     assert a.open_browser is False and a.host == "0.0.0.0"
+
+
+def test_cli_export_dicom_args(tmp_path):
+    a = parse_args(["export-dicom", "PHerc0172", "--center", "10000,3000,4500", "--size", "256",
+                    "--level", "1", "--out", str(tmp_path / "d")])
+    assert a.cmd == "export-dicom" and a.scroll == "PHerc0172" and a.volume is None
+    assert a.center == (10000, 3000, 4500) and a.size == (256, 256, 256) and a.level == 1
+    a = parse_args(["export-dicom", "S", "--size", "64,512,512", "--out", "d"])
+    assert a.center is None and a.size == (64, 512, 512) and a.level == 0

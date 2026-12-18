@@ -87,6 +87,11 @@ class Catalog:
     def list_segments(self, scroll: str) -> list[str]:
         return self._dirs(f"{scroll}/segments")
 
+    def list_volumes(self, scroll: str) -> list[VolumeInfo]:
+        """Whole-scroll 3D CT volumes (OME-Zarr). `.vcd3d` variants use a codec zarr cannot read."""
+        names = [d[: -len(".zarr")] for d in self._dirs(f"{scroll}/volumes") if d.endswith(".zarr")]
+        return [VolumeInfo(n, f"{scroll}/volumes/{n}.zarr") for n in names if not n.endswith(".vcd3d")]
+
     def describe(self, scroll: str, segment: str) -> SegmentInfo:
         root = f"{scroll}/segments/{segment}"
         vol_names = [d[: -len(".zarr")] for d in self._dirs(f"{root}/surface-volumes") if d.endswith(".zarr")]

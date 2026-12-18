@@ -88,3 +88,22 @@ def test_online_official_labels_compatible(settings, tmp_path):
     oms, ums = off.attrs["ome"]["multiscales"][0], ours.attrs["ome"]["multiscales"][0]
     assert [a["name"] for a in oms["axes"]] == [a["name"] for a in ums["axes"]]
     assert off.attrs["ome"]["version"] == ours.attrs["ome"]["version"]
+
+
+@pytest.mark.online
+def test_online_dicom_export_of_scroll_volume(settings, tmp_path):
+    import pydicom
+    from zarr.storage import FsspecStore
+
+    from scrollkit.dicom import export_dicom, open_scroll_volume, scroll_voxel_um
+
+    vol = Catalog(settings).list_volumes("PHerc0172")[0]
+    store = FsspecStore.from_url(f"s3://{settings.bucket}/{vol.path}", storage_options={"anon": True}, read_only=True)
+    levels = open_scroll_volume(store)
+    assert levels[0].shape == (21000, 6700, 9100)
+    out = export_dicom(levels, tmp_path / "d", level=5, center=(10500, 3350, 4550), size=(4, 64, 64),
+                       voxel_um=scroll_voxel_um(vol.name), scroll="PHerc0172", volume_name=vol.name)
+    series = [pydicom.dcmread(f) for f in sorted(out.glob("*.dcm"))]
+    assert len(series) == 4 and series[0].pixel_array.shape == (64, 64)
+    assert float(series[0].PixelSpacing[0]) == pytest.approx(7.91 * 32 / 1000)
+    assert series[2].pixel_array.any()  # inside the scroll, not the zero mask

@@ -82,3 +82,11 @@ def test_load_tifxyz(fs):
     t = load_tifxyz(fs, p)
     assert t.x.shape == t.y.shape == t.z.shape == (4, 5)
     assert t.meta["format"] == "tifxyz"
+
+
+def test_list_scroll_volumes_skips_vcd3d_variants(fs, tmp_path):
+    for v in ("20241024131838-7.910um-53keV-masked", "20241024131838-7.910um-53keV-masked-fast-q1-c64-v0.3.2.vcd3d"):
+        fs.pipe(f"/bucket/PHerc0172/volumes/{v}.zarr/.zgroup", b"{}")
+    vols = Catalog(settings(tmp_path), fs=fs).list_volumes("PHerc0172")
+    assert [(v.name, v.path) for v in vols] == [
+        ("20241024131838-7.910um-53keV-masked", "PHerc0172/volumes/20241024131838-7.910um-53keV-masked.zarr")]
