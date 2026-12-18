@@ -17,4 +17,9 @@ main { display: flex; height: calc(100% - 40px); }
 #panel .msg { color: var(--muted); word-break: break-all; font-size: 11px; }
 #viewer { position: relative; flex: 1; min-width: 0; background: #000; }
 #brush { position: absolute; inset: 0; pointer-events: none; z-index: 10; }
+#aids { position: absolute; inset: 0; pointer-events: none; z-index: 9; }
 .keys { color: var(--muted); font-size: 11px; }
+#panel .pins { margin: 0; padding-left: 0; list-style: none; font-size: 12px; }
+#panel .pins li { padding: 3px 4px; border-radius: 3px; cursor: pointer; }
+#panel .pins li:hover { background: #20242a; }
+#panel .pins li.empty { color: var(--muted); cursor: default; }

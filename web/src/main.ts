@@ -1,5 +1,6 @@
 import "./style.css";
 import { api, segBase, type SegmentInfo, type VolumeInfo } from "./api";
+import { Aids } from "./aids";
 import { Brush } from "./brush";
 import { Panel } from "./panel";
 import { Viewer } from "./viewer";
@@ -22,6 +23,13 @@ const brush = new Brush($("viewer"), $("brush") as HTMLCanvasElement, viewer, as
   } catch (e) { status("Stroke failed: " + (e as Error).message); }
 });
 
+const aids = new Aids($("viewer"), $("aids") as HTMLCanvasElement, viewer, async (doc) => {
+  if (!vol) return;
+  panel.setPins(doc.pins);
+  try { await api.saveAnnotations(base, doc); panel.aidsMessage(""); }
+  catch (e) { panel.aidsMessage("Saving aids failed: " + (e as Error).message); }
+}, () => panel.state.view.layer);
+
 const panel = new Panel($("panel"), {
   view: (v) => {
     clearTimeout(viewTimer);
@@ -29,9 +37,18 @@ const panel = new Panel($("panel"), {
   },
   pred: (p, opacityOnly) => (opacityOnly ? viewer.setPredictionOpacity(p.opacity) : viewer.setPrediction(p)),
   labelsVisible: (on) => viewer.setLabelsVisible(on),
-  tool: (t) => { brush.tool = t; brush.clear(); },
+  tool: (t) => { brush.tool = t; brush.clear(); aids.tool = t; aids.draw(); },
   brush: (px) => { brush.sizePx = px; },
   undo: () => undo(),
+  aids: (p) => { aids.params = p; aids.draw(); },
+  repeatLine: () => { if (!aids.repeatLastLine()) panel.aidsMessage("Draw a line first (L, then drag along a row of text)."); },
+  clearAids: () => aids.clearAll(),
+  goToPin: (id) => {
+    const p = aids.doc.pins.find((q) => q.id === id);
+    if (!p) return;
+    panel.setLayer(p.layer);
+    viewer.centerOn(p.x, p.y);
+  },
   exportLabels: async (format) => {
     if (!vol) return;
     panel.exportMessage("exporting…");
@@ -92,7 +109,12 @@ async function chooseVolume(name: string, layer?: number, at?: { x: number; y: n
   const preferred = preds.find((p) => p.volume_hint === vol!.name)?.name ?? null;
   panel.setPredictions(preds, preferred);
   status("");
+  aids.setDoc({ stamps: [], lines: [], pins: [] }, null);
+  panel.setPins([]);
   await viewer.open(base, vol, panel.state.view, panel.state.pred);
+  try { aids.setDoc(await api.annotations(base), vol.voxel_um); panel.setPins(aids.doc.pins); }
+  catch (e) { panel.aidsMessage("Could not load aids: " + (e as Error).message); }
+  if (!vol.voxel_um) panel.aidsMessage("Unknown voxel size: letter templates and scale bar are off.");
   if (at) viewer.setViewState(at);
   writeHash();
 }
@@ -108,7 +130,7 @@ $("volume").addEventListener("change", (e) => chooseVolume((e.target as HTMLSele
 const typing = (e: KeyboardEvent) => e.target instanceof HTMLInputElement && e.target.type !== "range" || e.target instanceof HTMLSelectElement;
 window.addEventListener("keydown", (e) => {
   if (typing(e)) return;
-  if (e.code === "Space") { brush.spaceHeld = true; brush.clear(); e.preventDefault(); return; }
+  if (e.code === "Space") { brush.spaceHeld = aids.spaceHeld = true; brush.clear(); aids.draw(); e.preventDefault(); return; }
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); undo(); return; }
   const k = e.key.toLowerCase();
   if (k === "[") panel.stepLayer(-1);
@@ -118,8 +140,11 @@ window.addEventListener("keydown", (e) => {
   else if (k === "e") panel.setTool("erase");
   else if (k === "v") panel.setTool("pan");
   else if (k === "p") panel.togglePrediction();
+  else if (k === "g") panel.setTool("letter");
+  else if (k === "l") panel.setTool("line");
+  else if (k === "k") panel.setTool("pin");
 });
-window.addEventListener("keyup", (e) => { if (e.code === "Space") brush.spaceHeld = false; });
+window.addEventListener("keyup", (e) => { if (e.code === "Space") brush.spaceHeld = aids.spaceHeld = false; });
 
 // ---------- cache meter ----------
 async function cacheMeter(): Promise<void> {

@@ -1,7 +1,7 @@
 import type { LabelClass } from "./api";
 import type { Viewer } from "./viewer";
 
-export type Tool = "pan" | LabelClass;
+export type Tool = "pan" | LabelClass | "letter" | "line" | "pin";
 const PREVIEW: Record<LabelClass, string> = {
   ink: "rgba(255,0,60,0.55)", notink: "rgba(0,120,255,0.5)", erase: "rgba(255,255,255,0.35)",
 };
@@ -33,7 +33,7 @@ export class Brush {
     el.addEventListener("pointerleave", () => { if (!this.drawing) this.clear(); });
   }
 
-  private active(): boolean { return this.tool !== "pan" && !this.spaceHeld; }
+  private active(): boolean { return this.tool in PREVIEW && !this.spaceHeld; }
 
   private resize(): void {
     this.canvas.width = this.el.clientWidth;

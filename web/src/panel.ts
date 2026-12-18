@@ -1,8 +1,9 @@
-import type { PredictionInfo } from "./api";
+import type { Pin, PredictionInfo } from "./api";
 import type { Tool } from "./brush";
+import type { AidParams } from "./aids";
 import type { Mode, PredParams, ViewParams } from "./viewer";
 
-export interface PanelState { view: ViewParams; pred: PredParams; labelsVisible: boolean; tool: Tool; brushPx: number; }
+export interface PanelState { view: ViewParams; pred: PredParams; labelsVisible: boolean; tool: Tool; brushPx: number; aids: AidParams; }
 export interface PanelEvents {
   view(v: ViewParams): void;
   pred(p: PredParams, opacityOnly: boolean): void;
@@ -11,6 +12,10 @@ export interface PanelEvents {
   brush(px: number): void;
   undo(): void;
   exportLabels(format: "official" | "png"): void;
+  aids(p: AidParams): void;
+  repeatLine(): void;
+  clearAids(): void;
+  goToPin(id: string): void;
 }
 
 const html = `
@@ -36,11 +41,26 @@ const html = `
 </div>
 <label>Brush <span id="brushVal"></span> px<input id="brush" type="range" min="2" max="80" value="12"></label>
 <div class="row"><button id="undo" title="Ctrl+Z">Undo</button></div>
+<h3>Reading aids</h3>
+<label><input id="aidsOn" type="checkbox" checked> show aids</label>
+<div class="row">
+  <button data-tool="letter" title="G">Letter</button>
+  <button data-tool="line" title="L">Line</button>
+  <button data-tool="pin" title="K">Place pin</button>
+</div>
+<label>Letter <select id="aidLetter"></select></label>
+<label>Letter height <span id="aidHVal"></span> mm<input id="aidH" type="range" min="0.5" max="5" step="0.1" value="2.5"></label>
+<label>Line spacing <input id="aidSpacing" type="number" min="0.5" max="20" step="0.1" value="4.6" style="width:60px"> mm</label>
+<label>Lines each side <input id="aidCount" type="number" min="1" max="50" value="8" style="width:60px"></label>
+<div class="row"><button id="repeatLine">Repeat last line</button><button id="clearAids">Clear aids</button></div>
+<p id="aidsMsg" class="msg"></p>
+<h3>Places</h3>
+<ol id="pinList" class="pins"></ol>
 <h3>Export</h3>
 <div class="row"><button id="expOfficial">Official (zarr)</button><button id="expPng">PNG</button></div>
 <p id="exportMsg" class="msg"></p>
 <h3>Keys</h3>
-<p class="keys">[ ] layer · 1 ink · 2 not ink · E erase · V pan · Space+drag pan · Ctrl+Z undo · P prediction</p>`;
+<p class="keys">[ ] layer · 1 ink · 2 not ink · E erase · V pan · G letter · L line · K place pin · Shift+click delete aid · Space+drag pan · Ctrl+Z undo · P prediction</p>`;
 
 export class Panel {
   state: PanelState = {
@@ -49,6 +69,7 @@ export class Panel {
     labelsVisible: true,
     tool: "pan",
     brushPx: 12,
+    aids: { letter: "Τ", heightMm: 2.5, spacingMm: 4.6, count: 8, visible: true },
   };
   private $ = <T extends HTMLElement>(id: string) => this.root.querySelector<T>(`#${id}`)!;
 
@@ -73,6 +94,11 @@ export class Panel {
     this.$("undo").addEventListener("click", () => ev.undo());
     this.$("expOfficial").addEventListener("click", () => ev.exportLabels("official"));
     this.$("expPng").addEventListener("click", () => ev.exportLabels("png"));
+    this.$("aidLetter").innerHTML = [..."ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ"].map((l) => `<option>${l}</option>`).join("");
+    this.$<HTMLSelectElement>("aidLetter").value = "Τ";
+    ["aidsOn", "aidLetter", "aidH", "aidSpacing", "aidCount"].forEach((id) => this.$(id).addEventListener("input", () => this.readAids()));
+    this.$("repeatLine").addEventListener("click", () => ev.repeatLine());
+    this.$("clearAids").addEventListener("click", () => { if (confirm("Delete all letter templates and guide lines of this segment?")) ev.clearAids(); });
     this.$("brushVal").textContent = "12";
     this.setTool("pan");
     this.labels();
@@ -86,6 +112,7 @@ export class Panel {
     this.$("hiVal").textContent = String(v.hi);
     this.$("thrVal").textContent = String(this.state.pred.threshold);
     this.$<HTMLInputElement>("radius").disabled = v.mode === "single";
+    this.$("aidHVal").textContent = this.state.aids.heightMm.toFixed(1);
   }
 
   private readView(emit: boolean): void {
@@ -139,6 +166,43 @@ export class Panel {
     this.root.querySelectorAll<HTMLButtonElement>("[data-tool]").forEach((b) => b.classList.toggle("active", b.dataset.tool === t));
     this.ev.tool(t);
   }
+
+  private readAids(): void {
+    const num = (id: string, lo: number, hi: number, d: number) => {
+      const v = +this.$<HTMLInputElement>(id).value;
+      return Number.isFinite(v) && v >= lo && v <= hi ? v : d;
+    };
+    this.state.aids = {
+      letter: this.$<HTMLSelectElement>("aidLetter").value,
+      heightMm: num("aidH", 0.5, 5, 2.5),
+      spacingMm: num("aidSpacing", 0.5, 20, 4.6),
+      count: Math.round(num("aidCount", 1, 50, 8)),
+      visible: this.$<HTMLInputElement>("aidsOn").checked,
+    };
+    this.labels();
+    this.ev.aids(this.state.aids);
+  }
+
+  setLayer(layer: number): void {
+    const el = this.$<HTMLInputElement>("layer");
+    el.value = String(Math.min(Math.max(layer, 0), +el.max));
+    this.readView(true);
+  }
+
+  setPins(pins: Pin[]): void {
+    const list = this.$("pinList");
+    list.innerHTML = "";
+    if (!pins.length) { list.innerHTML = `<li class="empty">No places yet: K, then click.</li>`; return; }
+    pins.forEach((p, i) => {
+      const li = document.createElement("li");
+      li.textContent = `#${i + 1} · layer ${p.layer} · x ${Math.round(p.x)} y ${Math.round(p.y)}${p.note ? " · " + p.note : ""}`;
+      li.title = "Go to this place";
+      li.addEventListener("click", () => this.ev.goToPin(p.id));
+      list.appendChild(li);
+    });
+  }
+
+  aidsMessage(text: string): void { this.$("aidsMsg").textContent = text; }
 
   exportMessage(text: string): void { this.$("exportMsg").textContent = text; }
 }

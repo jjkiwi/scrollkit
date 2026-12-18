@@ -10,6 +10,7 @@ from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
+from .. import annotations as ann
 from .. import export as ex
 from ..cache import get_cache
 from ..config import Settings
@@ -62,6 +63,10 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
             vol = st.volume(scroll, segment, v["name"])
             v["levels"] = [list(l) for l in vol.levels]
             v["depth"] = vol.depth
+            try:
+                v["voxel_um"] = ex.voxel_um(v["name"])
+            except ValueError:
+                v["voxel_um"] = None
         return out
 
     @app.get("/api/tiles/volume/{scroll}/{segment}/{volume}/{level}/{ty}/{tx}.webp")
@@ -104,6 +109,19 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
         root = Path(settings.labels_dir) / "_exports" / scroll
         path = ex.export_official(ls, root) if body.format == "official" else ex.export_png(ls, root / "png")
         return {"path": str(path)}
+
+    def _ann_dir(scroll: str, segment: str, volume: str) -> Path:
+        st.volume(scroll, segment, volume)  # 404 for anything that is not a real volume of the segment
+        return Path(settings.labels_dir) / scroll / segment / volume
+
+    @app.get("/api/annotations/{scroll}/{segment}/{volume}")
+    def get_annotations(scroll: str, segment: str, volume: str):
+        return ann.load(_ann_dir(scroll, segment, volume)).model_dump()
+
+    @app.put("/api/annotations/{scroll}/{segment}/{volume}")
+    def put_annotations(scroll: str, segment: str, volume: str, body: ann.Annotations):
+        ann.save(_ann_dir(scroll, segment, volume), body)
+        return {"ok": True}
 
     @app.get("/api/cache")
     def cache():

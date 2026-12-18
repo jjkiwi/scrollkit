@@ -131,3 +131,49 @@ def test_index_served(client):
     r = client.get("/")
     assert r.status_code == 200
     assert "<html" in r.text.lower()
+
+
+ANN = f"/api/annotations/S/seg/{VOL}"
+DOC = {
+    "stamps": [{"id": "s1", "x": 120.5, "y": 80, "letter": "Τ", "height_mm": 2.5, "note": "T?"}],
+    "lines": [{"id": "l1", "x0": 10, "y0": 300, "x1": 690, "y1": 310}],
+    "pins": [{"id": "p1", "x": 350, "y": 290, "layer": 16, "note": "A and T?"}],
+}
+
+
+def test_segment_info_reports_voxel_size(client):
+    assert client.get("/api/segments/S/seg").json()["volumes"][0]["voxel_um"] == 7.91
+
+
+def test_annotations_start_empty(client):
+    assert client.get(ANN).json() == {"stamps": [], "lines": [], "pins": []}
+
+
+def test_annotations_roundtrip_and_live_next_to_labels(client, tmp_path):
+    assert client.put(ANN, json=DOC).status_code == 200
+    assert client.get(ANN).json() == DOC
+    assert (tmp_path / "labels" / "S" / "seg" / VOL / "annotations.json").is_file()
+
+
+def test_annotations_reject_bad_input(client):
+    bad_letter = {"stamps": [dict(DOC["stamps"][0], letter="Q")], "lines": []}
+    assert client.put(ANN, json=bad_letter).status_code == 422
+    bad_height = {"stamps": [dict(DOC["stamps"][0], height_mm=50)], "lines": []}
+    assert client.put(ANN, json=bad_height).status_code == 422
+    too_many = {"stamps": [], "lines": [dict(DOC["lines"][0], id=f"l{i}") for i in range(5001)]}
+    assert client.put(ANN, json=too_many).status_code == 422
+    bad_layer = {"stamps": [], "lines": [], "pins": [dict(DOC["pins"][0], layer=-1)]}
+    assert client.put(ANN, json=bad_layer).status_code == 422
+    assert client.get(ANN).json() == {"stamps": [], "lines": [], "pins": []}
+
+
+def test_annotations_written_before_pins_existed_still_load(client, tmp_path):
+    d = tmp_path / "labels" / "S" / "seg" / VOL
+    d.mkdir(parents=True)
+    (d / "annotations.json").write_text('{"stamps": [], "lines": []}', encoding="utf-8")
+    assert client.get(ANN).json()["pins"] == []
+
+
+def test_annotations_unknown_volume_404(client):
+    assert client.get("/api/annotations/S/seg/nope").status_code == 404
+    assert client.put("/api/annotations/S/seg/nope", json=DOC).status_code == 404

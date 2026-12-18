@@ -95,6 +95,23 @@ export class Viewer {
     return [p.x, p.y];
   }
 
+  /** Level-0 image pixel -> viewer-element pixel. */
+  toScreen(x: number, y: number): [number, number] {
+    const item = this.items.volume ?? this.osd.world.getItemAt(0);
+    const p = item.imageToViewerElementCoordinates(new OpenSeadragon.Point(x, y));
+    return [p.x, p.y];
+  }
+
+  /** Centres the view on a level-0 image pixel; zooms in to at least 1 image px per screen px. */
+  centerOn(x: number, y: number): void {
+    const item = this.items.volume ?? this.osd.world.getItemAt(0);
+    const vp = this.osd.viewport;
+    vp.panTo(item.imageToViewportCoordinates(new OpenSeadragon.Point(x, y)));
+    vp.zoomTo(Math.max(vp.getZoom(), item.imageToViewportZoom(1)));
+  }
+
+  ready(): boolean { return !!(this.items.volume ?? this.osd.world.getItemAt(0)); }
+
   /** How many level-0 image pixels one screen pixel spans right now. */
   imagePxPerScreenPx(): number {
     const [ax] = this.toImage(0, 0);

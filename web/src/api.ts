@@ -1,7 +1,11 @@
-export interface VolumeInfo { name: string; path: string; levels: [number, number, number][]; depth: number; }
+export interface VolumeInfo { name: string; path: string; levels: [number, number, number][]; depth: number; voxel_um: number | null; }
 export interface PredictionInfo { name: string; path: string; volume_hint: string | null; }
 export interface SegmentInfo { scroll: string; segment: string; volumes: VolumeInfo[]; predictions: PredictionInfo[]; meshes: string[]; }
 export type LabelClass = "ink" | "notink" | "erase";
+export interface Stamp { id: string; x: number; y: number; letter: string; height_mm: number; note: string; }
+export interface GuideLine { id: string; x0: number; y0: number; x1: number; y1: number; }
+export interface Pin { id: string; x: number; y: number; layer: number; note: string; }
+export interface Annotations { stamps: Stamp[]; lines: GuideLine[]; pins: Pin[]; }
 export type BBox = [number, number, number, number] | null;
 
 async function json<T>(r: Response): Promise<T> {
@@ -25,6 +29,11 @@ export const api = {
       body: JSON.stringify({ cls, radius, points, layer }),
     }).then((r) => json<{ stroke_id: number; bbox: BBox }>(r)),
   undo: (base: string) => fetch(`api/labels/${base}/undo`, { method: "POST" }).then((r) => json<{ bbox: BBox }>(r)),
+  annotations: (base: string) => fetch(`api/annotations/${base}`).then((r) => json<Annotations>(r)),
+  saveAnnotations: (base: string, doc: Annotations) =>
+    fetch(`api/annotations/${base}`, {
+      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(doc),
+    }).then((r) => json<{ ok: boolean }>(r)),
   exportLabels: (base: string, format: "official" | "png") =>
     fetch(`api/labels/${base}/export`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ format }),

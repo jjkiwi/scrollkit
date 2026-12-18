@@ -32,9 +32,13 @@ The same settings can come from the environment variables `SCROLLKIT_CACHE_GB`, 
 | Ink prediction, `P` | Overlay of a published prediction. The one that belongs to the selected volume is preselected. |
 | `1` Ink · `2` Not ink · `E` Erase · `V` Pan | Brush tools. Space+drag pans while a brush is active. |
 | Ctrl+Z | Undo (50 strokes). |
+| `G` Letter | A Greek letter outline at real size follows the cursor (height 0.5–5 mm, default 2.5 mm), with cap and base lines to compare a whole row. Click pins it with a note. |
+| `L` Line | Drag along a row of text to draw a guide line. "Repeat last line" copies it at the set spacing (default 4.6 mm) to show where the other rows should be. |
+| `K` Place pin | Remembers a place: position plus the current layer, with a note. Click an entry under "Places" to go back to it on that layer. |
+| Shift+click | Deletes the nearest template, line or pin. |
 | Export | Official zarr or PNG. The saved path is shown in the panel. |
 
-Labels are saved after every stroke to `<labels-dir>/<scroll>/<segment>/<volume>/`. The selected segment, layer and view are kept in the URL, so a reload brings you back to the same spot.
+Labels are saved after every stroke to `<labels-dir>/<scroll>/<segment>/<volume>/`. Reading aids (templates, lines, place pins) go to `annotations.json` in the same folder; they are never part of the exported labels. A scale bar in the corner shows real millimetres. The selected segment, layer and view are kept in the URL, so a reload brings you back to the same spot.
 
 ## Open the CT scan in a DICOM viewer
 
