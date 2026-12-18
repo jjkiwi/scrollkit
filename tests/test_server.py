@@ -14,9 +14,10 @@ LBL = f"/api/labels/S/seg/{VOL}"
 
 
 class FakeCatalog:
-    def __init__(self, bucket_dir):
+    def __init__(self, bucket_dir, preds=("p.tif",)):
         self.fs = fsspec.filesystem("file")
         self.bucket_dir = bucket_dir
+        self.preds = preds
 
     def list_scrolls(self):
         return ["S"]
@@ -30,7 +31,7 @@ class FakeCatalog:
         return SegmentInfo(
             "S", "seg",
             volumes=[VolumeInfo(VOL, f"S/segments/seg/surface-volumes/{VOL}.zarr")],
-            predictions=[PredictionInfo("p.tif", "p.tif", VOL)],
+            predictions=[PredictionInfo(p, p, VOL) for p in self.preds],
             meshes=[],
         )
 
@@ -182,3 +183,31 @@ def test_annotations_unknown_volume_404(client):
 def test_index_page_is_never_cached(client):
     # a stale index.html points at the previous build's assets, so updates would not show up
     assert client.get("/").headers.get("cache-control") == "no-cache"
+
+
+@pytest.fixture
+def client2(tmp_path, v2_volume_store):
+    bucket = tmp_path / "bucket2"
+    bucket.mkdir()
+    for name, val in (("p.tif", 230), ("q.tif", 30)):
+        pred = np.zeros((600, 700), np.uint8)
+        pred[100:150, 100:150] = val
+        tifffile.imwrite(bucket / name, pred, tile=(64, 64), compression="zlib")
+    s = Settings(cache_dir=tmp_path / "cache2", labels_dir=tmp_path / "labels2",
+                 cache_limit_bytes=10**9, bucket=str(bucket).replace("\\", "/"))
+    app = create_app(s, catalog=FakeCatalog(bucket, ("p.tif", "q.tif")),
+                     store_opener=lambda settings, path: v2_volume_store)
+    return TestClient(app)
+
+
+def test_virtual_prediction_tiles(client2):
+    for name in ("@agree", "@dispute", "@mean"):
+        r = client2.get(f"/api/tiles/pred/S/seg/{VOL}/{name}/0/0/0.png?threshold=128")
+        assert r.status_code == 200, name
+        assert r.headers["content-type"] == "image/png"
+    assert client2.get(f"/api/tiles/pred/S/seg/{VOL}/@nope/0/0/0.png").status_code == 404
+
+
+def test_virtual_predictions_offered_only_with_two_maps(client, client2):
+    assert client2.get("/api/segments/S/seg").json()["virtual_predictions"] == ["@agree", "@dispute"]
+    assert client.get("/api/segments/S/seg").json()["virtual_predictions"] == []

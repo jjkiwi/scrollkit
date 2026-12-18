@@ -74,6 +74,12 @@ class AppState:
 
         return self._preds.get_or_create((scroll, segment, volume, pred), make)
 
+    def all_predictions(self, scroll: str, segment: str, volume: str) -> list[PredictionOverlay]:
+        info = self.segment(scroll, segment)
+        if not info.predictions:
+            raise NotFound(f"segment {scroll}/{segment} has no ink predictions")
+        return [self.prediction(scroll, segment, volume, p.name) for p in info.predictions]
+
     def labels(self, scroll: str, segment: str, volume: str) -> LabelStore:
         def make():
             shape = self.volume(scroll, segment, volume).levels[0][1:]

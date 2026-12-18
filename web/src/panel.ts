@@ -1,4 +1,5 @@
 import type { Pin, PredictionInfo } from "./api";
+import { predOptions } from "./predlist";
 import type { Tool } from "./brush";
 import type { AidParams } from "./aids";
 import type { Mode, PredParams, ViewParams } from "./viewer";
@@ -148,9 +149,14 @@ export class Panel {
     this.readView(true);
   }
 
-  setPredictions(list: PredictionInfo[], preferred: string | null): void {
+  setPredictions(list: PredictionInfo[], preferred: string | null, virtual: string[] = []): void {
     const sel = this.$<HTMLSelectElement>("pred");
-    sel.innerHTML = `<option value="">(none)</option>` + list.map((p) => `<option>${p.name}</option>`).join("");
+    sel.replaceChildren(new Option("(none)", ""));
+    for (const o of predOptions(list, virtual)) {
+      const opt = new Option(o.label, o.value);
+      opt.title = o.title;
+      sel.add(opt);
+    }
     sel.value = preferred ?? "";
     this.readPred(false);
   }

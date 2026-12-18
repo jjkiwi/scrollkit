@@ -11,6 +11,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
 from .. import annotations as ann
+from .. import consensus as cs
 from .. import export as ex
 from ..cache import get_cache
 from ..config import Settings
@@ -59,6 +60,7 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
     def segment(scroll: str, segment: str):
         info = st.segment(scroll, segment)
         out = asdict(info)
+        out["virtual_predictions"] = ["@agree", "@dispute"] if len(info.predictions) >= 2 else []
         for v in out["volumes"]:
             vol = st.volume(scroll, segment, v["name"])
             v["levels"] = [list(l) for l in vol.levels]
@@ -80,10 +82,20 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
     @app.get("/api/tiles/pred/{scroll}/{segment}/{volume}/{pred}/{level}/{ty}/{tx}.png")
     def pred_tile(scroll: str, segment: str, volume: str, pred: str, level: int, ty: int, tx: int,
                   threshold: int = 128):
-        ov = st.prediction(scroll, segment, volume, pred)
-        rgba = colorize(ov.tile(level, ty, tx), threshold)
+        if pred.startswith("@"):
+            rgba = _virtual_pred(scroll, segment, volume, pred, level, ty, tx, threshold)
+        else:
+            ov = st.prediction(scroll, segment, volume, pred)
+            rgba = colorize(ov.tile(level, ty, tx), threshold)
         return Response(encode_png_rgba(rgba), media_type="image/png",
                         headers={"Cache-Control": "max-age=86400"})
+
+    def _virtual_pred(scroll, segment, volume, pred, level, ty, tx, threshold):
+        render = {"@agree": cs.agreement_rgba, "@dispute": cs.dispute_rgba, "@mean": cs.mean_rgba}.get(pred)
+        if render is None:
+            raise NotFound(f"unknown combined prediction {pred}")
+        s = cs.stack(st.all_predictions(scroll, segment, volume), level, ty, tx)
+        return render(s, threshold)
 
     @app.get("/api/tiles/labels/{scroll}/{segment}/{volume}/{level}/{ty}/{tx}.png")
     def label_tile(scroll: str, segment: str, volume: str, level: int, ty: int, tx: int, v: int = 0):

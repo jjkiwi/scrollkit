@@ -113,7 +113,8 @@ async function chooseVolume(name: string, layer?: number, at?: { x: number; y: n
   panel.setDepth(vol.depth, layer);
   const preds = seg.predictions;
   const preferred = preds.find((p) => p.volume_hint === vol!.name)?.name ?? null;
-  panel.setPredictions(preds, preferred);
+  const virtual = seg.virtual_predictions ?? [];
+  panel.setPredictions(preds, virtual.length ? virtual[0] : preferred, virtual);
   status("");
   aids.setDoc({ stamps: [], lines: [], pins: [] }, null);
   panel.setPins([]);

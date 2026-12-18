@@ -1,6 +1,6 @@
 export interface VolumeInfo { name: string; path: string; levels: [number, number, number][]; depth: number; voxel_um: number | null; }
 export interface PredictionInfo { name: string; path: string; volume_hint: string | null; }
-export interface SegmentInfo { scroll: string; segment: string; volumes: VolumeInfo[]; predictions: PredictionInfo[]; meshes: string[]; }
+export interface SegmentInfo { scroll: string; segment: string; volumes: VolumeInfo[]; predictions: PredictionInfo[]; meshes: string[]; virtual_predictions?: string[]; }
 export type LabelClass = "ink" | "notink" | "erase";
 export interface Stamp { id: string; x: number; y: number; letter: string; height_mm: number; note: string; }
 export interface GuideLine { id: string; x0: number; y0: number; x1: number; y1: number; }
