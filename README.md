@@ -16,6 +16,8 @@ pip install git+https://github.com/REPLACE_ME/scrollkit
 scrollkit serve            # opens http://127.0.0.1:8765
 ```
 
+On Windows, from a clone of this repo, double-click `start.bat`: the first run creates `.venv` and installs scrollkit, later runs just start it. If it is already running, the browser opens on it.
+
 Options: `--cache-gb 10`, `--cache-dir`, `--labels-dir`, `--host 0.0.0.0` (on a VM; tunnel or firewall it yourself), `--port`.
 The same settings can come from the environment variables `SCROLLKIT_CACHE_GB`, `SCROLLKIT_CACHE_DIR` and `SCROLLKIT_LABELS_DIR`.
 
