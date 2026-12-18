@@ -172,7 +172,7 @@ window.addEventListener("keydown", (e) => {
   else if (k === "l") panel.setTool("line");
   else if (k === "k") panel.setTool("pin");
   else if (k === "f") panel.toggleFiber();
-  else if (k === "m") status(viewer.toggleMirror() ? "Mirrored view (M to undo)" : "");
+  else if (k === "m") { status(viewer.toggleMirror() ? "Mirrored view (M to undo)" : ""); aids.draw(); }
   else if (k === "b") {
     const other = vol?.comparable?.[0];
     if (!other) status("This segment has no other scan to blink to.");

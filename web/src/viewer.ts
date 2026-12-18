@@ -1,5 +1,7 @@
 import OpenSeadragon from "openseadragon";
 import type { VolumeInfo } from "./api";
+import { blockOsdKey } from "./osdkeys";
+import { mirrorX } from "./flip";
 
 export type Mode = "single" | "max" | "mean" | "diff";
 export interface ViewParams { layer: number; mode: Mode; radius: number; lo: number; hi: number; fiber: number; fibermode: "axes" | "learned"; deep: number | null; }
@@ -32,6 +34,7 @@ export class Viewer {
       animationTime: 0.4,
       immediateRender: false,
     });
+    this.osd.addHandler("canvas-key", blockOsdKey as unknown as OpenSeadragon.EventHandler<OpenSeadragon.CanvasKeyEvent>);
   }
 
   private source(fn: UrlFn): object {
@@ -142,7 +145,7 @@ export class Viewer {
   /** Viewer-element pixel -> level-0 image pixel (x, y). */
   toImage(px: number, py: number): [number, number] {
     const item = this.items.volume ?? this.osd.world.getItemAt(0);
-    const p = item.viewerElementToImageCoordinates(new OpenSeadragon.Point(px, py));
+    const p = item.viewerElementToImageCoordinates(new OpenSeadragon.Point(this.mx(px), py));
     return [p.x, p.y];
   }
 
@@ -150,7 +153,12 @@ export class Viewer {
   toScreen(x: number, y: number): [number, number] {
     const item = this.items.volume ?? this.osd.world.getItemAt(0);
     const p = item.imageToViewerElementCoordinates(new OpenSeadragon.Point(x, y));
-    return [p.x, p.y];
+    return [this.mx(p.x), p.y];
+  }
+
+  private mx(px: number): number {
+    const vp = this.osd.viewport as unknown as { getFlip(): boolean };
+    return mirrorX(px, this.osd.container.clientWidth, vp.getFlip());
   }
 
   /** Centres the view on a level-0 image pixel; zooms in to at least 1 image px per screen px. */

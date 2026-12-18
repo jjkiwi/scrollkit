@@ -39,6 +39,12 @@ The same settings can come from the environment variables `SCROLLKIT_CACHE_GB`, 
 | `K` Place pin | Remembers a place: position plus the current layer, with a note. Click an entry under "Places" to go back to it on that layer. |
 | Shift+click | Deletes the nearest template, line or pin. |
 | Export | Official zarr or PNG. The saved path is shown in the panel. |
+| Ink prediction: "All models: agreement" / "dispute" | Agreement is stronger where more of the published models see ink (default when there are two or more). Dispute marks in magenta where they disagree: good places to check by hand. |
+| Detect text lines, "Lines: strongest hits" | Finds the rows of text from the predictions (once per segment, then cached) and keeps only the strongest hits inside the rows. The "top %" slider sets how strong; the threshold is the local background measured between rows. Optional: export the space between rows as not-ink (your own ink strokes always win). |
+| `F` fibre filter | Suppresses the horizontal/vertical papyrus fibre stripes. Diagonals and curves stay. "Learned" removes what the space between text rows looks like (needs detected lines, otherwise falls back). |
+| Projection "difference vs other scan", `B` | When a segment has another scan on the same grid (e.g. 2024 and 2026), shows their normalised difference; `B` swaps instantly between the two scans. |
+| Read from 3D scan, offset | Reads the scroll's 3D scan along the segment surface, ±60 voxels (±0.5 mm), beyond the 33 layers, so you can look at the neighbouring wrap. Offset k looks like layer 16 + k. |
+| `M` mirror | Mirrors the view left-right, to read ink that was offset (mirror-imaged) onto the neighbouring wrap. Brush and aids follow the mirror. |
 
 Labels are saved after every stroke to `<labels-dir>/<scroll>/<segment>/<volume>/`. Reading aids (templates, lines, place pins) go to `annotations.json` in the same folder; they are never part of the exported labels. A scale bar in the corner shows real millimetres. The selected segment, layer and view are kept in the URL, so a reload brings you back to the same spot.
 
