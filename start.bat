@@ -22,7 +22,7 @@ if not exist ".venv\Scripts\scrollkit.exe" (
 )
 
 echo Uruchamiam scrollkit. Zamknij to okno albo nacisnij Ctrl+C, zeby zatrzymac.
-".venv\Scripts\scrollkit.exe" serve
+".venv\Scripts\scrollkit.exe" serve --cache-gb 20
 if errorlevel 1 goto :error
 exit /b 0
 
