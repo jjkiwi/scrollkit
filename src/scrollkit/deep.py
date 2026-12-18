@@ -85,6 +85,8 @@ def sample(levels, xyz: np.ndarray, valid: np.ndarray, level: int) -> np.ndarray
     if int(np.prod(hi - lo)) > MAX_BOX:
         raise ValueError("this view crosses too much of the scroll; zoom in or use a smaller offset")
     box = np.asarray(arr[lo[0]:hi[0], lo[1]:hi[1], lo[2]:hi[2]])
+    if box.dtype == np.uint16:
+        box = (box >> 8).astype(np.uint8)   # 16-bit scans: keep the top byte instead of wrapping around
     vals = np.zeros(len(idx), np.uint8)
     rel = sel - lo
     vals[inside] = box[rel[:, 0], rel[:, 1], rel[:, 2]]

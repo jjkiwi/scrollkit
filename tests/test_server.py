@@ -261,6 +261,7 @@ def test_lines_overlay_hides_interline_noise(lines_client):
     import io
     from PIL import Image
     c, _ = lines_client
+    c.get(f"/api/textlines/S/seg/{VOL}")   # tiles never wait for the build
     r = c.get(f"/api/tiles/pred/S/seg/{VOL}/@lines/0/1/1.png?q=0.98")   # tile covers rows/cols 256..511
     assert r.status_code == 200
     a = np.asarray(Image.open(io.BytesIO(r.content)))[..., 3]
@@ -303,6 +304,7 @@ def test_fiber_filter_tile_and_learned_fallback(client):
 
 def test_fiber_learned_uses_line_model(lines_client):
     c, _ = lines_client
+    c.get(f"/api/textlines/S/seg/{VOL}")   # tiles never wait for the build
     r = c.get(f"{BASE}/0/1/1.webp?layer=5&fiber=60&fibermode=learned")
     assert r.status_code == 200 and r.headers["x-fiber-mode"] == "learned"
 
@@ -322,3 +324,39 @@ def test_deep_view_without_mesh_is_409_with_reason(client):
     r = client.get(f"/api/tiles/deep/S/seg/{VOL}/0/0/0.webp?offset=5")
     assert r.status_code == 409 and "mesh" in r.json()["detail"]
     assert client.get(f"/api/tiles/deep/S/seg/{VOL}/0/0/0.webp?offset=500").status_code == 422
+
+
+def test_tiles_do_not_wait_for_a_line_model_being_built(lines_client, monkeypatch):
+    """Review #2: tile requests must not block on the (slow) first build of the line model."""
+    import threading
+    import time
+
+    from scrollkit.server import state as state_mod
+    c, _ = lines_client
+    gate = threading.Event()
+    slow = state_mod.find_lines
+
+    def blocked(*a, **k):
+        gate.wait(10)
+        return slow(*a, **k)
+    monkeypatch.setattr(state_mod, "find_lines", blocked)
+    t0 = time.monotonic()
+    r = c.get(f"{BASE}/0/1/1.webp?layer=5&fiber=60&fibermode=learned")
+    assert r.status_code == 200 and r.headers["x-fiber-mode"] == "axes"
+    r = c.get(f"/api/tiles/pred/S/seg/{VOL}/@lines/0/0/0.png?q=0.98")
+    assert r.status_code == 503 and r.headers.get("cache-control") == "no-store"
+    assert time.monotonic() - t0 < 3
+    gate.set()
+    assert c.get(f"/api/textlines/S/seg/{VOL}").status_code == 200
+    r = c.get(f"{BASE}/0/1/1.webp?layer=5&fiber=60&fibermode=learned")
+    assert r.headers["x-fiber-mode"] == "learned"
+
+
+def test_learned_fibre_gain_is_the_same_for_every_tile(lines_client):
+    """Review #3: one learned gain per layer, so tiles neither seam nor depend on request order."""
+    c, _ = lines_client
+    c.get(f"/api/textlines/S/seg/{VOL}")
+    st = c.app.state.scrollkit
+    g1 = st.fiber_gain("S", "seg", VOL, 0, 5, "single", 0, 60)
+    g2 = st.fiber_gain("S", "seg", VOL, 0, 5, "single", 0, 60)
+    assert g1 is not None and g1 is g2

@@ -64,3 +64,10 @@ def test_scroll_volume_for_skips_vcd3d():
             VolumeInfo("20241024131839-7.910um-53keV-masked", "c")]
     assert scroll_volume_for(vols, "7.91um-53keV-volume-20241024131838").path == "b"
     assert scroll_volume_for(vols, "7.91um-53keV-volume-20990101000000") is None
+
+
+def test_sample_scales_uint16_volumes_to_8_bit():
+    """Review #4: uint16 scroll volumes must not wrap around when written into the 8-bit tile."""
+    vol = [np.full((4, 4, 4), 40000, np.uint16)]
+    out = sample(vol, np.array([[[1, 1, 1]]], np.float32), np.ones((1, 1), bool), 0)
+    assert out[0, 0] == 40000 >> 8

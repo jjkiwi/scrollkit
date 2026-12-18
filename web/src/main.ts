@@ -1,3 +1,4 @@
+import { resultStillCurrent } from "./stale";
 import "./style.css";
 import { api, HttpError, segBase, type SegmentInfo, type VolumeInfo } from "./api";
 import { Aids } from "./aids";
@@ -41,7 +42,12 @@ const panel = new Panel($("panel"), {
     clearTimeout(viewTimer);
     viewTimer = window.setTimeout(() => { if (vol) viewer.setView(v); writeHash(); }, 120);
   },
-  pred: (p, opacityOnly) => (opacityOnly ? viewer.setPredictionOpacity(p.opacity) : viewer.setPrediction(p)),
+  pred: (p, opacityOnly) => {
+    if (opacityOnly) return viewer.setPredictionOpacity(p.opacity);
+    // "Lines: strongest hits" needs the line model; tiles never wait for it, so build it first
+    if (p.name === "@lines" && p.visible && !aids.bands) return detectLines(false).then(() => viewer.setPrediction(panel.state.pred));
+    return viewer.setPrediction(p);
+  },
   labelsVisible: (on) => viewer.setLabelsVisible(on),
   tool: (t) => { brush.tool = t; brush.clear(); aids.tool = t; aids.draw(); },
   brush: (px) => { brush.sizePx = px; },
@@ -208,18 +214,22 @@ setInterval(cacheMeter, 10_000);
   }
 })().catch((e) => status(String(e)));
 
-async function detectLines(): Promise<void> {
+/** addGuides=false (automatic use by the overlay) only loads the bands, so guide lines are not duplicated. */
+async function detectLines(addGuides = true): Promise<void> {
   if (!vol) return;
   panel.linesMessage("Detecting text lines… (the first time downloads every prediction of the segment)");
+  const startedFor = base;
   try {
-    const m = await api.textlines(base);
+    const m = await api.textlines(startedFor);
+    if (!resultStillCurrent(startedFor, base)) return;   // user switched segment meanwhile
     aids.bands = m;
     aids.shadeBands = panel.shadeBandsOn();
-    aids.addGuides(m.lines);
+    if (addGuides) aids.addGuides(m.lines); else aids.draw();
     const um = vol.voxel_um ?? voxelFromName(vol.name);
     const mm = um ? ` · spacing ${(m.period * um / 1000).toFixed(2)} mm` : "";
     panel.linesMessage(`${m.lines.length} line pieces${mm}. Delete wrong ones with Shift+click; pick "Lines: strongest hits" above.`);
   } catch (e) {
+    if (!resultStillCurrent(startedFor, base)) return;
     panel.linesMessage("Could not detect lines: " + (e as Error).message);
   }
 }

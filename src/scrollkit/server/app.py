@@ -23,7 +23,7 @@ from .. import fibers as fb
 from ..deep import sample as deep_sample
 from ..volume import TILE, apply_window, diff_tile, render_tile
 from ..volume import project as vol_project
-from .state import AppState, Conflict, NotFound
+from .state import AppState, Conflict, NotFound, NotReady
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 PLACEHOLDER = "<!doctype html><html><body><h1>scrollkit</h1><p>Frontend not built.</p></body></html>"
@@ -48,6 +48,10 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
     @app.exception_handler(NotFound)
     async def _nf(_: Request, e: NotFound):
         return JSONResponse({"detail": str(e)}, status_code=404)
+
+    @app.exception_handler(NotReady)
+    async def _nr(_: Request, e: NotReady):
+        return JSONResponse({"detail": str(e)}, status_code=503, headers={"Cache-Control": "no-store", "Retry-After": "5"})
 
     @app.exception_handler(Conflict)
     async def _cf(_: Request, e: Conflict):
@@ -99,8 +103,9 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
             return Response(encode_webp(img), media_type="image/webp", headers={"Cache-Control": "max-age=86400"})
         gain_fn, used = None, "axes"
         if fiber > 0 and fibermode == "learned":
-            gain_fn = _learned_gain_fn(scroll, segment, volume, vol, level, ty, tx, layer, mode, radius, fiber)
-            used = "learned" if gain_fn else "axes"
+            gain = st.fiber_gain(scroll, segment, volume, level, layer, mode, radius, fiber)
+            gain_fn = (lambda src: gain) if gain is not None else None
+            used = "learned" if gain is not None else "axes"
         img = render_tile(vol, level, ty, tx, layer=layer, mode=mode, radius=radius, lo=lo, hi=hi,
                           fiber=fiber, gain_fn=gain_fn)
         headers = {"Cache-Control": "max-age=86400"}
@@ -121,48 +126,6 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
         if lo != 0 or hi != 255:
             img = np.where(img > 0, apply_window(img, lo, hi), 0).astype(np.uint8)
         return Response(encode_webp(img), media_type="image/webp", headers={"Cache-Control": "max-age=86400"})
-
-    bg_cache: dict = {}
-
-    def _learned_gain_fn(scroll, segment, volume, vol, level, ty, tx, layer, mode, radius, fiber):
-        """Gain learned from the background between text lines near this tile, or None (-> axes)."""
-        try:
-            ls = st.line_state(scroll, segment, volume)
-        except (Conflict, ValueError):
-            return None
-        key = (scroll, segment, volume, level, layer, mode, radius, ty // 4, tx // 4)
-        bg = bg_cache.get(key)
-        if bg is None:
-            bg = _background_power(ls, vol, level, ty, tx, layer, mode, radius)
-            if len(bg_cache) > 256:
-                bg_cache.clear()
-            bg_cache[key] = bg
-        if bg is False:
-            return None
-        return lambda src: fb.learned_gain(fb.power(src), bg, fiber)
-
-    def _background_power(ls, vol, level, ty, tx, layer, mode, radius, n=6):
-        size = TILE + 2 * fb.MARGIN
-        f = 2**level
-        k = ls.scale / f                           # level px per analysed px
-        ay0, ax0 = int((ty - 3) * TILE / k), int((tx - 3) * TILE / k)
-        ay1, ax1 = int((ty + 4) * TILE / k), int((tx + 4) * TILE / k)
-        ay0, ax0 = max(ay0, 0), max(ax0, 0)
-        pts = np.argwhere(ls.inter[ay0:ay1, ax0:ax1])
-        if len(pts) == 0:
-            return False
-        acc, got = None, 0
-        for i in np.linspace(0, len(pts) - 1, min(4 * n, len(pts))).astype(int):
-            cy, cx = (pts[i] + (ay0, ax0)) * k
-            win = vol_project(vol, level, int(cy) - size // 2, int(cx) - size // 2, size, size, layer, mode, radius)
-            if (win > 0).mean() < 0.9:
-                continue
-            p = fb.power(win)
-            acc = p if acc is None else acc + p
-            got += 1
-            if got == n:
-                break
-        return acc / got if got else False
 
     @app.get("/api/tiles/pred/{scroll}/{segment}/{volume}/{pred}/{level}/{ty}/{tx}.png")
     def pred_tile(scroll: str, segment: str, volume: str, pred: str, level: int, ty: int, tx: int,
@@ -187,7 +150,7 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
     def _lines_tile(scroll, segment, volume, level, ty, tx, q):
         if not 0.5 <= q < 1.0:
             raise ValueError("q must be in [0.5, 1)")
-        ls = st.line_state(scroll, segment, volume)
+        ls = st.line_state(scroll, segment, volume, wait=False)
         mean = cs.mean_map(cs.stack(st.all_predictions(scroll, segment, volume), level, ty, tx))
         f = 2**level
         ys = (ty * TILE + np.arange(TILE)) * f

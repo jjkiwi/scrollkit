@@ -58,6 +58,10 @@ class LineState:
         return a[np.ix_(ay, ax)]
 
 
+class NotReady(Exception):
+    """The thing exists but is still being computed in the background; retry later (HTTP 503)."""
+
+
 class _LRU:
     def __init__(self, n: int):
         self.n, self.d, self.lock = n, OrderedDict(), threading.Lock()
@@ -87,6 +91,10 @@ class AppState:
         self._lines = _LRU(MAX_OPEN)
         self._make_lock = threading.Lock()
         self._lines_lock = threading.Lock()
+        self._line_locks: dict = {}
+        self._line_threads: dict = {}
+        self._line_failed: dict = {}
+        self._gains: dict = {}
         self._stats: dict = {}
         self._deep = _LRU(2)
 
@@ -159,39 +167,119 @@ class AppState:
             self._stats[key] = layer_stats(self.volume(scroll, segment, volume), layer)
         return self._stats[key]
 
-    def line_state(self, scroll: str, segment: str, volume: str) -> LineState:
-        """Text-line model of a segment from the mean of all its predictions (computed once, cached)."""
-        def make():
-            from ..export import voxel_um
-            preds = self.all_predictions(scroll, segment, volume)
-            vol = self.volume(scroll, segment, volume)
-            level = min(LINE_LEVEL, len(vol.levels) - 1)
-            _, h, w = vol.levels[level]
-            mean = np.zeros((h, w), np.uint8)
-            for ty in range(-(-h // TILE)):
-                for tx in range(-(-w // TILE)):
-                    t = cs.mean_map(cs.stack(preds, level, ty, tx))
-                    y0, x0 = ty * TILE, tx * TILE
-                    mean[y0 : y0 + TILE, x0 : x0 + TILE] = t[: h - y0, : w - x0]
-            mid = vol.depth // 2
-            valid = vol.read(level, slice(mid, mid + 1), slice(0, h), slice(0, w))[0] > 0
-            scale = 2**level
-            path = Path(self.settings.cache_dir) / "textlines" / scroll / segment / f"{volume}.json"
-            if path.exists():
-                model = from_json(json.loads(path.read_text()))
-            else:
-                try:
-                    um = voxel_um(volume)
-                except ValueError:
-                    um = 7.91
-                model = find_lines(mean, valid, scale=scale, voxel_um=um)
-                path.parent.mkdir(parents=True, exist_ok=True)
-                path.write_text(json.dumps(to_json(model)))
-            band, inter = band_masks(model, mean.shape, scale, valid)
-            return LineState(model, scale, mean, band, inter)
+    def line_state(self, scroll: str, segment: str, volume: str, wait: bool = True) -> LineState:
+        """Text-line model of a segment from the mean of all its predictions (computed once, cached).
 
+        The first build downloads every prediction and can take minutes. With wait=False (tile requests) an
+        unbuilt model is started in the background and NotReady is raised at once, so tiles never queue on it.
+        Builds of different segments never wait on each other."""
+        key = (scroll, segment, volume)
+        with self._lines.lock:
+            hit = self._lines.d.get(key)
+        if hit is not None:
+            return hit
+        if not wait:
+            if key in self._line_failed:
+                raise self._line_failed[key]
+            self._start_line_build(key)
+            raise NotReady("the text-line model of this segment is still being computed (Detect text lines)")
         with self._lines_lock:
-            return self._lines.get_or_create((scroll, segment, volume), make)
+            lock = self._line_locks.setdefault(key, threading.Lock())
+        with lock:
+            try:
+                st = self._lines.get_or_create(key, lambda: self._make_line_state(scroll, segment, volume))
+            except (Conflict, ValueError) as e:
+                self._line_failed[key] = e
+                raise
+            self._line_failed.pop(key, None)
+            return st
+
+    def _start_line_build(self, key) -> None:
+        with self._lines_lock:
+            t = self._line_threads.get(key)
+            if t is not None and t.is_alive():
+                return
+            t = threading.Thread(target=self._build_quietly, args=key, daemon=True)
+            self._line_threads[key] = t
+            t.start()
+
+    def _build_quietly(self, *key) -> None:
+        try:
+            self.line_state(*key)
+        except Exception:  # noqa: BLE001 - recorded in _line_failed or retried on the next request
+            pass
+
+    def fiber_gain(self, scroll: str, segment: str, volume: str, level: int, layer: int, mode: str,
+                   radius: int, strength: int, n: int = 12):
+        """One learned fibre gain per (layer, projection, strength): background between text lines vs the
+        whole segment, from windows spread over the segment. Same for every tile, so no seams and no
+        dependence on which tile asked first. None when there is no line model (yet) -> axes filter."""
+        from .. import fibers as fb
+        from ..volume import project
+        try:
+            ls = self.line_state(scroll, segment, volume, wait=False)
+        except (NotReady, Conflict, ValueError):
+            return None
+        key = (scroll, segment, volume, level, layer, mode, radius, strength)
+        with self._lines_lock:
+            if key in self._gains:
+                return self._gains[key]
+        vol = self.volume(scroll, segment, volume)
+        size = TILE + 2 * fb.MARGIN
+        k = ls.scale / 2**level
+
+        def mean_power(mask):
+            pts = np.argwhere(mask)
+            acc, got = None, 0
+            for i in np.linspace(0, len(pts) - 1, min(4 * n, len(pts))).astype(int) if len(pts) else []:
+                cy, cx = pts[i] * k
+                win = project(vol, level, int(cy) - size // 2, int(cx) - size // 2, size, size, layer, mode, radius)
+                if (win > 0).mean() < 0.9:
+                    continue
+                p = fb.power(win)
+                acc = p if acc is None else acc + p
+                got += 1
+                if got == n:
+                    break
+            return acc / got if got else None
+
+        bg = mean_power(ls.inter)
+        allp = mean_power(ls.band | ls.inter)
+        gain = None if bg is None or allp is None else fb.learned_gain(allp, bg, strength)
+        with self._lines_lock:
+            if len(self._gains) > 64:
+                self._gains.clear()
+            self._gains[key] = gain
+        return gain
+
+    def _make_line_state(self, scroll: str, segment: str, volume: str) -> LineState:
+        from ..export import voxel_um
+        preds = self.all_predictions(scroll, segment, volume)
+        vol = self.volume(scroll, segment, volume)
+        level = min(LINE_LEVEL, len(vol.levels) - 1)
+        _, h, w = vol.levels[level]
+        mean = np.zeros((h, w), np.uint8)
+        for ty in range(-(-h // TILE)):
+            for tx in range(-(-w // TILE)):
+                t = cs.mean_map(cs.stack(preds, level, ty, tx))
+                y0, x0 = ty * TILE, tx * TILE
+                mean[y0 : y0 + TILE, x0 : x0 + TILE] = t[: h - y0, : w - x0]
+        mid = vol.depth // 2
+        valid = vol.read(level, slice(mid, mid + 1), slice(0, h), slice(0, w))[0] > 0
+        scale = 2**level
+        path = Path(self.settings.cache_dir) / "textlines" / scroll / segment / f"{volume}.json"
+        if path.exists():
+            model = from_json(json.loads(path.read_text()))
+        else:
+            try:
+                um = voxel_um(volume)
+            except ValueError:
+                um = 7.91
+            model = find_lines(mean, valid, scale=scale, voxel_um=um)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(json.dumps(to_json(model)))
+        band, inter = band_masks(model, mean.shape, scale, valid)
+        return LineState(model, scale, mean, band, inter)
 
     def labels(self, scroll: str, segment: str, volume: str) -> LabelStore:
         def make():
