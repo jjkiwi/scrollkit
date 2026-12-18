@@ -18,7 +18,7 @@ export interface PanelEvents {
   goToPin(id: string): void;
 }
 
-const html = `
+export const PANEL_HTML = `
 <h3>Depth</h3>
 <label>Layer <span id="layerVal"></span><input id="layer" type="range" min="0" max="0" value="0"></label>
 <label>Projection <select id="mode"><option value="single">single layer</option><option value="max">max of ±r</option><option value="mean">mean of ±r</option></select></label>
@@ -74,7 +74,7 @@ export class Panel {
   private $ = <T extends HTMLElement>(id: string) => this.root.querySelector<T>(`#${id}`)!;
 
   constructor(private root: HTMLElement, private ev: PanelEvents) {
-    root.innerHTML = html;
+    root.innerHTML = PANEL_HTML;
     const viewInputs = ["layer", "mode", "radius", "lo", "hi"];
     viewInputs.forEach((id) => this.$(id).addEventListener("input", () => this.readView(true)));
     ["predOn", "pred", "thr"].forEach((id) => this.$(id).addEventListener("input", () => this.readPred(false)));

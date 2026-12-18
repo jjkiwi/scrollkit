@@ -1,6 +1,7 @@
 import "./style.css";
-import { api, segBase, type SegmentInfo, type VolumeInfo } from "./api";
+import { api, HttpError, segBase, type SegmentInfo, type VolumeInfo } from "./api";
 import { Aids } from "./aids";
+import { voxelFromName } from "./aidsmath";
 import { Brush } from "./brush";
 import { Panel } from "./panel";
 import { Viewer } from "./viewer";
@@ -15,7 +16,7 @@ let vol: VolumeInfo | null = null;
 let base = "";
 let viewTimer = 0;
 
-const brush = new Brush($("viewer"), $("brush") as HTMLCanvasElement, viewer, async (cls, radius, pts) => {
+const brush = new Brush($("viewer"), $("brushCanvas") as HTMLCanvasElement, viewer, async (cls, radius, pts) => {
   if (!vol || !pts.length) return;
   try {
     await api.stroke(base, cls, radius, pts, panel.state.view.layer);
@@ -23,11 +24,16 @@ const brush = new Brush($("viewer"), $("brush") as HTMLCanvasElement, viewer, as
   } catch (e) { status("Stroke failed: " + (e as Error).message); }
 });
 
-const aids = new Aids($("viewer"), $("aids") as HTMLCanvasElement, viewer, async (doc) => {
+const aids = new Aids($("viewer"), $("aidsCanvas") as HTMLCanvasElement, viewer, async (doc) => {
   if (!vol) return;
   panel.setPins(doc.pins);
   try { await api.saveAnnotations(base, doc); panel.aidsMessage(""); }
-  catch (e) { panel.aidsMessage("Saving aids failed: " + (e as Error).message); }
+  catch (e) {
+    const msg = (e as Error).message;
+    panel.aidsMessage(e instanceof HttpError && e.status === 404
+      ? "Not saved: the scrollkit server is out of date. Stop it (Ctrl+C) and run `scrollkit serve` again."
+      : "Saving aids failed: " + msg);
+  }
 }, () => panel.state.view.layer);
 
 const panel = new Panel($("panel"), {
@@ -112,9 +118,16 @@ async function chooseVolume(name: string, layer?: number, at?: { x: number; y: n
   aids.setDoc({ stamps: [], lines: [], pins: [] }, null);
   panel.setPins([]);
   await viewer.open(base, vol, panel.state.view, panel.state.pred);
-  try { aids.setDoc(await api.annotations(base), vol.voxel_um); panel.setPins(aids.doc.pins); }
-  catch (e) { panel.aidsMessage("Could not load aids: " + (e as Error).message); }
-  if (!vol.voxel_um) panel.aidsMessage("Unknown voxel size: letter templates and scale bar are off.");
+  const voxelUm = vol.voxel_um ?? voxelFromName(vol.name);
+  aids.setDoc({ stamps: [], lines: [], pins: [] }, voxelUm);
+  try { aids.setDoc(await api.annotations(base), voxelUm); panel.setPins(aids.doc.pins); panel.aidsMessage(""); }
+  catch (e) {
+    const msg = (e as Error).message;
+    panel.aidsMessage(e instanceof HttpError && e.status === 404
+      ? "The scrollkit server is out of date: stop it (Ctrl+C) and run `scrollkit serve` again to save aids and pins."
+      : "Could not load aids: " + msg);
+  }
+  if (!voxelUm) panel.aidsMessage("Unknown voxel size: letter templates and scale bar are off.");
   if (at) viewer.setViewState(at);
   writeHash();
 }

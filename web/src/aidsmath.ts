@@ -3,6 +3,12 @@ import type { Annotations, GuideLine } from "./api";
 /** Millimetres to level-0 image pixels for a scan with the given voxel size. */
 export const mmToImagePx = (mm: number, voxelUm: number): number => (mm * 1000) / voxelUm;
 
+/** Voxel size (um) from a surface volume name such as "7.91um-53keV-volume-...", or null. */
+export function voxelFromName(name: string): number | null {
+  const m = /^([0-9]+(?:\.[0-9]+)?)um(?:-|$)/.exec(name);
+  return m ? parseFloat(m[1]) : null;
+}
+
 /** Copies of `line` shifted along its normal by ±k·spacing, k = 1..count. */
 export function parallelLines(line: GuideLine, spacingPx: number, count: number, newId: () => string): GuideLine[] {
   const dx = line.x1 - line.x0, dy = line.y1 - line.y0;

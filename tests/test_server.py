@@ -177,3 +177,8 @@ def test_annotations_written_before_pins_existed_still_load(client, tmp_path):
 def test_annotations_unknown_volume_404(client):
     assert client.get("/api/annotations/S/seg/nope").status_code == 404
     assert client.put("/api/annotations/S/seg/nope", json=DOC).status_code == 404
+
+
+def test_index_page_is_never_cached(client):
+    # a stale index.html points at the previous build's assets, so updates would not show up
+    assert client.get("/").headers.get("cache-control") == "no-cache"

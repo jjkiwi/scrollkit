@@ -131,7 +131,8 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
     @app.get("/", response_class=HTMLResponse)
     def index():
         idx = STATIC / "index.html"
-        return FileResponse(idx) if idx.exists() else HTMLResponse(PLACEHOLDER)
+        nc = {"Cache-Control": "no-cache"}  # assets are content-hashed; only the page itself must be revalidated
+        return FileResponse(idx, headers=nc) if idx.exists() else HTMLResponse(PLACEHOLDER, headers=nc)
 
     if (STATIC / "assets").is_dir():
         app.mount("/assets", StaticFiles(directory=STATIC / "assets"), name="assets")

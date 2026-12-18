@@ -8,11 +8,15 @@ export interface Pin { id: string; x: number; y: number; layer: number; note: st
 export interface Annotations { stamps: Stamp[]; lines: GuideLine[]; pins: Pin[]; }
 export type BBox = [number, number, number, number] | null;
 
+export class HttpError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
+
 async function json<T>(r: Response): Promise<T> {
   if (!r.ok) {
     let msg = `${r.status} ${r.statusText}`;
     try { msg = (await r.json()).detail ?? msg; } catch { /* not json */ }
-    throw new Error(msg);
+    throw new HttpError(r.status, msg);
   }
   return r.json() as Promise<T>;
 }
