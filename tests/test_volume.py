@@ -82,3 +82,45 @@ def test_invalid_input_raises(v2_volume_store, kw):
     args.update(kw)
     with pytest.raises(ValueError):
         render_tile(v, **args)
+
+
+def _vol_from(tmp_path, name, arr):
+    import zarr
+    from zarr.storage import LocalStore
+    g = zarr.open_group(LocalStore(tmp_path / name), mode="w", zarr_format=2)
+    cur = arr
+    for lvl in range(3):
+        a = g.create_array(str(lvl), shape=cur.shape, dtype="uint8", chunks=(arr.shape[0], 128, 128), fill_value=0)
+        a[:] = cur
+        cur = cur[:, ::2, ::2]
+    return SurfaceVolume.open(LocalStore(tmp_path / name, read_only=True))
+
+
+def test_diff_of_identical_scans_is_flat_128(tmp_path, source):
+    from scrollkit.volume import diff_tile, layer_stats
+    a = _vol_from(tmp_path, "a.zarr", source)
+    st = layer_stats(a, 5)
+    t = diff_tile(a, a, 0, 1, 1, 5, st, st)
+    inside = t > 0
+    assert inside.any() and (t[inside] == 128).all()
+
+
+def test_diff_uses_global_stats_not_per_tile(tmp_path):
+    from scrollkit.volume import diff_tile, layer_stats
+    yy, xx = np.mgrid[0:512, 0:512]
+    ramp = (40 + xx / 8).astype(np.uint8)
+    a_arr = np.stack([ramp] * 3)
+    b_arr = np.stack([np.clip(ramp.astype(int) * 2, 1, 255).astype(np.uint8)] * 3)  # same pattern, other gain
+    a, b = _vol_from(tmp_path, "a.zarr", a_arr), _vol_from(tmp_path, "b.zarr", b_arr)
+    sa, sb = layer_stats(a, 1), layer_stats(b, 1)
+    left, right = diff_tile(a, b, 0, 0, 0, 1, sa, sb), diff_tile(a, b, 0, 0, 1, 1, sa, sb)
+    # after normalisation the two scans agree, so the difference is flat and continuous across the border
+    assert abs(int(left[100, 255]) - int(right[100, 0])) <= 2
+    assert np.abs(left.astype(int) - 128).max() <= 6
+
+
+def test_diff_outside_segment_is_black(tmp_path, source):
+    from scrollkit.volume import diff_tile, layer_stats
+    a = _vol_from(tmp_path, "a.zarr", source)
+    t = diff_tile(a, a, 0, 0, 0, 5, layer_stats(a, 5), layer_stats(a, 5))
+    assert (t[:128, :128] == 0).all()   # the fixture leaves this corner unwritten

@@ -305,3 +305,12 @@ def test_fiber_learned_uses_line_model(lines_client):
     c, _ = lines_client
     r = c.get(f"{BASE}/0/1/1.webp?layer=5&fiber=60&fibermode=learned")
     assert r.status_code == 200 and r.headers["x-fiber-mode"] == "learned"
+
+
+def test_diff_requires_same_shape(client2):
+    r = client2.get(f"{BASE}/0/1/1.webp?layer=5&mode=diff&other={VOL}")
+    assert r.status_code == 200
+    assert client2.get(f"{BASE}/0/1/1.webp?layer=5&mode=diff&other=nope").status_code == 404
+    assert client2.get(f"{BASE}/0/1/1.webp?layer=5&mode=diff").status_code == 422
+    info = client2.get("/api/segments/S/seg").json()
+    assert info["volumes"][0]["comparable"] == []      # only one volume in the fake segment

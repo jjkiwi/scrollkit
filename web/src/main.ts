@@ -121,7 +121,10 @@ async function chooseVolume(name: string, layer?: number, at?: { x: number; y: n
   status("");
   aids.setDoc({ stamps: [], lines: [], pins: [] }, null);
   panel.setPins([]);
+  const other = vol.comparable?.[0] ?? null;
+  panel.setComparable(other);
   await viewer.open(base, vol, panel.state.view, panel.state.pred);
+  await viewer.setOther(other ? { base: segBase(seg.scroll, seg.segment, other), name: other } : null);
   const voxelUm = vol.voxel_um ?? voxelFromName(vol.name);
   aids.setDoc({ stamps: [], lines: [], pins: [] }, voxelUm);
   aids.bands = null;
@@ -168,6 +171,11 @@ window.addEventListener("keydown", (e) => {
   else if (k === "l") panel.setTool("line");
   else if (k === "k") panel.setTool("pin");
   else if (k === "f") panel.toggleFiber();
+  else if (k === "b") {
+    const other = vol?.comparable?.[0];
+    if (!other) status("This segment has no other scan to blink to.");
+    else status(viewer.toggleBlink() ? `Showing the other scan (${other.replace(/^.*volume-/, "")}) — B to go back` : "");
+  }
 });
 window.addEventListener("keyup", (e) => { if (e.code === "Space") brush.spaceHeld = aids.spaceHeld = false; });
 

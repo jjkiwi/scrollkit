@@ -25,7 +25,8 @@ export interface PanelEvents {
 export const PANEL_HTML = `
 <h3>Depth</h3>
 <label>Layer <span id="layerVal"></span><input id="layer" type="range" min="0" max="0" value="0"></label>
-<label>Projection <select id="mode"><option value="single">single layer</option><option value="max">max of ±r</option><option value="mean">mean of ±r</option></select></label>
+<label>Projection <select id="mode"><option value="single">single layer</option><option value="max">max of ±r</option><option value="mean">mean of ±r</option><option value="diff" disabled>difference vs other scan</option></select></label>
+<p id="compareMsg" class="msg"></p>
 <label>r = <span id="radiusVal"></span><input id="radius" type="range" min="1" max="8" value="2"></label>
 <h3>Contrast</h3>
 <label>Low <span id="loVal"></span><input id="lo" type="range" min="0" max="254" value="0"></label>
@@ -73,7 +74,7 @@ export const PANEL_HTML = `
 <div class="row"><button id="expOfficial">Official (zarr)</button><button id="expPng">PNG</button></div>
 <p id="exportMsg" class="msg"></p>
 <h3>Keys</h3>
-<p class="keys">[ ] layer · F fibre filter · 1 ink · 2 not ink · E erase · V pan · G letter · L line · K place pin · Shift+click delete aid · Space+drag pan · Ctrl+Z undo · P prediction</p>`;
+<p class="keys">[ ] layer · F fibre filter · B blink scans · 1 ink · 2 not ink · E erase · V pan · G letter · L line · K place pin · Shift+click delete aid · Space+drag pan · Ctrl+Z undo · P prediction</p>`;
 
 export class Panel {
   state: PanelState = {
@@ -181,6 +182,14 @@ export class Panel {
     }
     sel.value = preferred ?? "";
     this.readPred(false);
+  }
+
+  /** Enables "difference vs other scan" (and tells about B) when the segment has another scan on the same grid. */
+  setComparable(other: string | null): void {
+    const opt = this.$<HTMLSelectElement>("mode").querySelector<HTMLOptionElement>('option[value="diff"]')!;
+    opt.disabled = !other;
+    if (!other && this.state.view.mode === "diff") { this.$<HTMLSelectElement>("mode").value = "single"; this.readView(false); }
+    this.$("compareMsg").textContent = other ? `Other scan: ${other.replace(/^.*volume-/, "")} · B blinks between scans` : "";
   }
 
   toggleFiber(): void {

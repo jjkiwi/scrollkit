@@ -20,7 +20,7 @@ from ..imaging import encode_png_rgba, encode_webp
 from ..predictions import INK_RGB, colorize
 from ..textlines import to_json
 from .. import fibers as fb
-from ..volume import TILE, render_tile
+from ..volume import TILE, diff_tile, render_tile
 from ..volume import project as vol_project
 from .state import AppState, Conflict, NotFound
 
@@ -73,6 +73,8 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
         for v in out["volumes"]:
             vol = st.volume(scroll, segment, v["name"])
             v["levels"] = [list(l) for l in vol.levels]
+            v["comparable"] = [o.name for o in info.volumes
+                               if o.name != v["name"] and st.volume(scroll, segment, o.name).levels == vol.levels]
             v["depth"] = vol.depth
             try:
                 v["voxel_um"] = ex.voxel_um(v["name"])
@@ -83,8 +85,15 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
     @app.get("/api/tiles/volume/{scroll}/{segment}/{volume}/{level}/{ty}/{tx}.webp")
     def volume_tile(scroll: str, segment: str, volume: str, level: int, ty: int, tx: int,
                     layer: int, mode: str = "single", radius: int = 0, lo: int = 0, hi: int = 255,
-                    fiber: int = 0, fibermode: Literal["axes", "learned"] = "axes"):
+                    fiber: int = 0, fibermode: Literal["axes", "learned"] = "axes", other: str | None = None):
         vol = st.volume(scroll, segment, volume)
+        if mode == "diff":
+            if not other:
+                raise ValueError("mode=diff needs other=<volume name>")
+            ovol = st.volume(scroll, segment, other)
+            img = diff_tile(vol, ovol, level, ty, tx, layer,
+                            st.layer_stats(scroll, segment, volume, layer), st.layer_stats(scroll, segment, other, layer))
+            return Response(encode_webp(img), media_type="image/webp", headers={"Cache-Control": "max-age=86400"})
         gain_fn, used = None, "axes"
         if fiber > 0 and fibermode == "learned":
             gain_fn = _learned_gain_fn(scroll, segment, volume, vol, level, ty, tx, layer, mode, radius, fiber)

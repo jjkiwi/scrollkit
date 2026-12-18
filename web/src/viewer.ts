@@ -1,7 +1,7 @@
 import OpenSeadragon from "openseadragon";
 import type { VolumeInfo } from "./api";
 
-export type Mode = "single" | "max" | "mean";
+export type Mode = "single" | "max" | "mean" | "diff";
 export interface ViewParams { layer: number; mode: Mode; radius: number; lo: number; hi: number; fiber: number; fibermode: "axes" | "learned"; }
 export interface PredParams { name: string | null; visible: boolean; opacity: number; threshold: number; q: number; }
 
@@ -13,7 +13,11 @@ export class Viewer {
   readonly osd: OpenSeadragon.Viewer;
   private vol: VolumeInfo | null = null;
   private base = "";
-  private items: { volume?: OpenSeadragon.TiledImage; pred?: OpenSeadragon.TiledImage; labels?: OpenSeadragon.TiledImage } = {};
+  private items: { volume?: OpenSeadragon.TiledImage; alt?: OpenSeadragon.TiledImage; pred?: OpenSeadragon.TiledImage; labels?: OpenSeadragon.TiledImage } = {};
+  /** Another scan of the same segment (same pixel grid): used for "diff" and for blinking. */
+  private other: { base: string; name: string } | null = null;
+  private view: ViewParams | null = null;
+  private blinking = false;
   private labelsVersion = 0;
 
   constructor(el: HTMLElement) {
@@ -58,6 +62,8 @@ export class Viewer {
   async open(base: string, vol: VolumeInfo, view: ViewParams, pred: PredParams): Promise<void> {
     this.osd.world.removeAll();
     this.items = {};
+    this.other = null;
+    this.blinking = false;
     this.base = base;
     this.vol = vol;
     await this.setView(view);
@@ -65,9 +71,41 @@ export class Viewer {
     await this.refreshLabels();
   }
 
-  setView(p: ViewParams): Promise<void> {
-    const q = `layer=${p.layer}&mode=${p.mode}&radius=${p.radius}&lo=${p.lo}&hi=${p.hi}` + (p.fiber ? `&fiber=${p.fiber}&fibermode=${p.fibermode}` : "");
-    return this.add("volume", (l, y, x) => `api/tiles/volume/${this.base}/${l}/${y}/${x}.webp?${q}`, 0);
+  private query(p: ViewParams, mode: Mode): string {
+    return `layer=${p.layer}&mode=${mode}&radius=${p.radius}&lo=${p.lo}&hi=${p.hi}` + (p.fiber ? `&fiber=${p.fiber}&fibermode=${p.fibermode}` : "");
+  }
+
+  async setView(p: ViewParams): Promise<void> {
+    this.view = p;
+    const diff = p.mode === "diff" && this.other;
+    const q = this.query(p, diff ? "diff" : p.mode === "diff" ? "single" : p.mode) + (diff ? `&other=${encodeURIComponent(this.other!.name)}` : "");
+    await this.add("volume", (l, y, x) => `api/tiles/volume/${this.base}/${l}/${y}/${x}.webp?${q}`, 0);
+    await this.syncAlt();
+  }
+
+  /** The other scan, drawn above this one and shown only while blinking. */
+  private async syncAlt(): Promise<void> {
+    if (!this.other || !this.view) {
+      if (this.items.alt) { this.osd.world.removeItem(this.items.alt); delete this.items.alt; }
+      return;
+    }
+    const p = this.view, ob = this.other.base;
+    const q = this.query(p, p.mode === "diff" ? "single" : p.mode);
+    await this.add("alt", (l, y, x) => `api/tiles/volume/${ob}/${l}/${y}/${x}.webp?${q}`, 1, this.blinking ? 1 : 0);
+  }
+
+  async setOther(other: { base: string; name: string } | null): Promise<void> {
+    this.other = other;
+    this.blinking = false;
+    await this.syncAlt();
+  }
+
+  /** Swap instantly between this scan and the other one; returns true while the other is shown. */
+  toggleBlink(): boolean {
+    if (!this.items.alt) return false;
+    this.blinking = !this.blinking;
+    this.items.alt.setOpacity(this.blinking ? 1 : 0);
+    return this.blinking;
   }
 
   async setPrediction(p: PredParams): Promise<void> {
@@ -76,14 +114,14 @@ export class Viewer {
       return;
     }
     const name = encodeURIComponent(p.name);
-    await this.add("pred", (l, y, x) => `api/tiles/pred/${this.base}/${name}/${l}/${y}/${x}.png?threshold=${p.threshold}&q=${p.q}`, 1, p.opacity);
+    await this.add("pred", (l, y, x) => `api/tiles/pred/${this.base}/${name}/${l}/${y}/${x}.png?threshold=${p.threshold}&q=${p.q}`, 2, p.opacity);
   }
 
   setPredictionOpacity(o: number): void { this.items.pred?.setOpacity(o); }
 
   refreshLabels(): Promise<void> {
     const v = ++this.labelsVersion;
-    return this.add("labels", (l, y, x) => `api/tiles/labels/${this.base}/${l}/${y}/${x}.png?v=${v}`, 2);
+    return this.add("labels", (l, y, x) => `api/tiles/labels/${this.base}/${l}/${y}/${x}.png?v=${v}`, 3);
   }
 
   setLabelsVisible(on: boolean): void { this.items.labels?.setOpacity(on ? 1 : 0); }

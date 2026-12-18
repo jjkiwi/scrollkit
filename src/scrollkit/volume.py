@@ -108,3 +108,35 @@ def render_tile(
     if lo == 0 and hi == 255:
         return img
     return apply_window(img, lo, hi)
+
+
+def layer_stats(vol: SurfaceVolume, layer: int) -> tuple[float, float]:
+    """Mean and std of the non-zero voxels of one layer, from the coarsest level still >= 64 px."""
+    level = 0
+    for i, (_, h, w) in enumerate(vol.levels):
+        if min(h, w) >= 64:
+            level = i
+    _, h, w = vol.levels[level]
+    a = vol.read(level, slice(layer, layer + 1), slice(0, h), slice(0, w))[0]
+    v = a[a > 0].astype(np.float64)
+    if v.size < 16:
+        return 128.0, 1.0
+    return float(v.mean()), float(max(v.std(), 1e-3))
+
+
+def diff_tile(a: SurfaceVolume, b: SurfaceVolume, level: int, ty: int, tx: int, layer: int,
+              stats_a: tuple[float, float], stats_b: tuple[float, float], gain: float = 40.0) -> np.ndarray:
+    """128 + gain * (z_a - z_b): both scans normalised by their whole-layer statistics (no tile seams).
+    0 where either scan has no data."""
+    if a.levels != b.levels:
+        raise ValueError("scans to compare must have the same shape")
+    if not 0 <= layer < a.depth:
+        raise ValueError(f"layer {layer} out of range 0..{a.depth - 1}")
+    y0, x0 = ty * TILE, tx * TILE
+    ia = project(a, level, y0, x0, TILE, TILE, layer).astype(np.float32)
+    ib = project(b, level, y0, x0, TILE, TILE, layer).astype(np.float32)
+    za = (ia - stats_a[0]) / stats_a[1]
+    zb = (ib - stats_b[0]) / stats_b[1]
+    out = np.clip(np.round(128 + gain * (za - zb)), 1, 255).astype(np.uint8)
+    out[(ia == 0) | (ib == 0)] = 0
+    return out

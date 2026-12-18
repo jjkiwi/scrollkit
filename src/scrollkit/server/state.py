@@ -87,6 +87,7 @@ class AppState:
         self._lines = _LRU(MAX_OPEN)
         self._make_lock = threading.Lock()
         self._lines_lock = threading.Lock()
+        self._stats: dict = {}
 
     def segment(self, scroll: str, segment: str) -> SegmentInfo:
         info = self.catalog.describe(scroll, segment)
@@ -120,6 +121,13 @@ class AppState:
         if not info.predictions:
             raise Conflict(f"segment {scroll}/{segment} has no ink predictions")
         return [self.prediction(scroll, segment, volume, p.name) for p in info.predictions]
+
+    def layer_stats(self, scroll: str, segment: str, volume: str, layer: int) -> tuple[float, float]:
+        from ..volume import layer_stats
+        key = (scroll, segment, volume, layer)
+        if key not in self._stats:
+            self._stats[key] = layer_stats(self.volume(scroll, segment, volume), layer)
+        return self._stats[key]
 
     def line_state(self, scroll: str, segment: str, volume: str) -> LineState:
         """Text-line model of a segment from the mean of all its predictions (computed once, cached)."""
