@@ -2,7 +2,7 @@ import OpenSeadragon from "openseadragon";
 import type { VolumeInfo } from "./api";
 
 export type Mode = "single" | "max" | "mean";
-export interface ViewParams { layer: number; mode: Mode; radius: number; lo: number; hi: number; }
+export interface ViewParams { layer: number; mode: Mode; radius: number; lo: number; hi: number; fiber: number; fibermode: "axes" | "learned"; }
 export interface PredParams { name: string | null; visible: boolean; opacity: number; threshold: number; q: number; }
 
 const TILE = 256;
@@ -66,7 +66,7 @@ export class Viewer {
   }
 
   setView(p: ViewParams): Promise<void> {
-    const q = `layer=${p.layer}&mode=${p.mode}&radius=${p.radius}&lo=${p.lo}&hi=${p.hi}`;
+    const q = `layer=${p.layer}&mode=${p.mode}&radius=${p.radius}&lo=${p.lo}&hi=${p.hi}` + (p.fiber ? `&fiber=${p.fiber}&fibermode=${p.fibermode}` : "");
     return this.add("volume", (l, y, x) => `api/tiles/volume/${this.base}/${l}/${y}/${x}.webp?${q}`, 0);
   }
 

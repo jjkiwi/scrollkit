@@ -291,3 +291,17 @@ def test_export_uses_interline_as_notink_when_enabled(lines_client):
     notink = np.asarray(Image.open(out / "notink.png"))
     assert notink[300, 350] == 255      # middle of the gap between the lines
     assert notink[150, 350] == 0        # on a line
+
+
+def test_fiber_filter_tile_and_learned_fallback(client):
+    r = client.get(f"{BASE}/0/1/1.webp?layer=5&fiber=60")
+    assert r.status_code == 200 and r.headers["x-fiber-mode"] == "axes"
+    r = client.get(f"{BASE}/0/1/1.webp?layer=5&fiber=60&fibermode=learned")
+    assert r.status_code == 200 and r.headers["x-fiber-mode"] == "axes"   # no usable line model -> axes
+    assert client.get(f"{BASE}/0/1/1.webp?layer=5&fiber=101").status_code == 422
+
+
+def test_fiber_learned_uses_line_model(lines_client):
+    c, _ = lines_client
+    r = c.get(f"{BASE}/0/1/1.webp?layer=5&fiber=60&fibermode=learned")
+    assert r.status_code == 200 and r.headers["x-fiber-mode"] == "learned"

@@ -30,6 +30,9 @@ export const PANEL_HTML = `
 <h3>Contrast</h3>
 <label>Low <span id="loVal"></span><input id="lo" type="range" min="0" max="254" value="0"></label>
 <label>High <span id="hiVal"></span><input id="hi" type="range" min="1" max="255" value="255"></label>
+<label title="Removes the horizontal/vertical papyrus fibre stripes; diagonal strokes and curves stay"><input id="fiberOn" type="checkbox"> fibre filter (F)</label>
+<label>Strength <span id="fiberVal"></span><input id="fiber" type="range" min="10" max="100" value="70"></label>
+<label>Filter <select id="fiberMode"><option value="axes">horizontal + vertical</option><option value="learned">learned from space between lines</option></select></label>
 <h3>Ink prediction</h3>
 <label><input id="predOn" type="checkbox" checked> show (P)</label>
 <label><select id="pred" style="width:100%"></select></label>
@@ -70,11 +73,11 @@ export const PANEL_HTML = `
 <div class="row"><button id="expOfficial">Official (zarr)</button><button id="expPng">PNG</button></div>
 <p id="exportMsg" class="msg"></p>
 <h3>Keys</h3>
-<p class="keys">[ ] layer · 1 ink · 2 not ink · E erase · V pan · G letter · L line · K place pin · Shift+click delete aid · Space+drag pan · Ctrl+Z undo · P prediction</p>`;
+<p class="keys">[ ] layer · F fibre filter · 1 ink · 2 not ink · E erase · V pan · G letter · L line · K place pin · Shift+click delete aid · Space+drag pan · Ctrl+Z undo · P prediction</p>`;
 
 export class Panel {
   state: PanelState = {
-    view: { layer: 0, mode: "single", radius: 2, lo: 0, hi: 255 },
+    view: { layer: 0, mode: "single", radius: 2, lo: 0, hi: 255, fiber: 0, fibermode: "axes" },
     pred: { name: null, visible: true, opacity: 0.6, threshold: 128, q: 0.98 },
     labelsVisible: true,
     tool: "pan",
@@ -85,7 +88,7 @@ export class Panel {
 
   constructor(private root: HTMLElement, private ev: PanelEvents) {
     root.innerHTML = PANEL_HTML;
-    const viewInputs = ["layer", "mode", "radius", "lo", "hi"];
+    const viewInputs = ["layer", "mode", "radius", "lo", "hi", "fiberOn", "fiber", "fiberMode"];
     viewInputs.forEach((id) => this.$(id).addEventListener("input", () => this.readView(true)));
     ["predOn", "pred", "thr", "q"].forEach((id) => this.$(id).addEventListener("input", () => this.readPred(false)));
     this.$("predOpacity").addEventListener("input", () => this.readPred(true));
@@ -126,6 +129,7 @@ export class Panel {
     this.$("thrVal").textContent = String(this.state.pred.threshold);
     this.$("qVal").textContent = (100 - this.state.pred.q * 100).toFixed(1);
     this.$<HTMLInputElement>("radius").disabled = v.mode === "single";
+    this.$("fiberVal").textContent = this.$<HTMLInputElement>("fiber").value;
     this.$("aidHVal").textContent = this.state.aids.heightMm.toFixed(1);
   }
 
@@ -133,7 +137,11 @@ export class Panel {
     const n = (id: string) => +this.$<HTMLInputElement>(id).value;
     let lo = n("lo"), hi = n("hi");
     if (lo >= hi) { hi = Math.min(lo + 1, 255); lo = hi - 1; this.$<HTMLInputElement>("lo").value = String(lo); this.$<HTMLInputElement>("hi").value = String(hi); }
-    this.state.view = { layer: n("layer"), mode: this.$<HTMLSelectElement>("mode").value as Mode, radius: n("radius"), lo, hi };
+    const fiberOn = this.$<HTMLInputElement>("fiberOn").checked;
+    this.state.view = {
+      layer: n("layer"), mode: this.$<HTMLSelectElement>("mode").value as Mode, radius: n("radius"), lo, hi,
+      fiber: fiberOn ? n("fiber") : 0, fibermode: this.$<HTMLSelectElement>("fiberMode").value as "axes" | "learned",
+    };
     this.labels();
     if (emit) this.ev.view(this.state.view);
   }
@@ -173,6 +181,12 @@ export class Panel {
     }
     sel.value = preferred ?? "";
     this.readPred(false);
+  }
+
+  toggleFiber(): void {
+    const el = this.$<HTMLInputElement>("fiberOn");
+    el.checked = !el.checked;
+    this.readView(true);
   }
 
   togglePrediction(): void {

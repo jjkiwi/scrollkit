@@ -54,6 +54,20 @@ def apply_window(v: np.ndarray, lo: int, hi: int) -> np.ndarray:
     return np.round(np.clip(f, 0.0, 1.0) * 255.0).astype(np.uint8)
 
 
+def project(vol: SurfaceVolume, level: int, y0: int, x0: int, h: int, w: int,
+            layer: int, mode: Mode = "single", radius: int = 0) -> np.ndarray:
+    """2D image of a box: one layer, or the max / mean of layer ± radius."""
+    if mode == "single":
+        radius = 0
+    z0, z1 = max(layer - radius, 0), min(layer + radius, vol.depth - 1) + 1
+    box = vol.read(level, slice(z0, z1), slice(y0, y0 + h), slice(x0, x0 + w))
+    if mode == "max":
+        return box.max(axis=0)
+    if mode == "mean":
+        return np.round(box.mean(axis=0)).astype(np.uint8)
+    return box[0]
+
+
 def render_tile(
     vol: SurfaceVolume,
     level: int,
@@ -64,7 +78,11 @@ def render_tile(
     radius: int = 0,
     lo: int = 0,
     hi: int = 255,
+    fiber: int = 0,
+    gain_fn=None,
 ) -> np.ndarray:
+    """One tile. `fiber` > 0 runs the fibre filter on the tile plus a margin; `gain_fn(window)` may
+    supply a learned gain for that window instead of the axis notch."""
     if not 0 <= level < len(vol.levels):
         raise ValueError(f"level {level} out of range 0..{len(vol.levels) - 1}")
     if not 0 <= layer < vol.depth:
@@ -73,17 +91,20 @@ def render_tile(
         raise ValueError("contrast window needs lo < hi")
     if mode not in ("single", "max", "mean"):
         raise ValueError(f"unknown mode {mode!r}")
-    if mode == "single":
-        radius = 0
-    z0, z1 = max(layer - radius, 0), min(layer + radius, vol.depth - 1) + 1
+    if not 0 <= fiber <= 100:
+        raise ValueError("fiber strength must be 0..100")
     y0, x0 = ty * TILE, tx * TILE
-    box = vol.read(level, slice(z0, z1), slice(y0, y0 + TILE), slice(x0, x0 + TILE))
-    if mode == "max":
-        img = box.max(axis=0)
-    elif mode == "mean":
-        img = np.round(box.mean(axis=0)).astype(np.uint8)
+    if fiber > 0:
+        from .fibers import MARGIN, axes_gain, filter_image
+        m = MARGIN
+        win = project(vol, level, y0 - m, x0 - m, TILE + 2 * m, TILE + 2 * m, layer, mode, radius)
+        inside = win > 0
+        fill = win[inside].mean() if inside.any() else 0
+        src = np.where(inside, win, np.uint8(round(fill)))   # outside the segment: flat, so no false edges
+        gain = gain_fn(src) if gain_fn is not None else axes_gain(src.shape, fiber)
+        img = np.where(inside, filter_image(src, gain), 0)[m:-m, m:-m]
     else:
-        img = box[0]
+        img = project(vol, level, y0, x0, TILE, TILE, layer, mode, radius)
     if lo == 0 and hi == 255:
         return img
     return apply_window(img, lo, hi)

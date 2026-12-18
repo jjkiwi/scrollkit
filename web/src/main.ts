@@ -167,6 +167,7 @@ window.addEventListener("keydown", (e) => {
   else if (k === "g") panel.setTool("letter");
   else if (k === "l") panel.setTool("line");
   else if (k === "k") panel.setTool("pin");
+  else if (k === "f") panel.toggleFiber();
 });
 window.addEventListener("keyup", (e) => { if (e.code === "Space") brush.spaceHeld = aids.spaceHeld = false; });
 
