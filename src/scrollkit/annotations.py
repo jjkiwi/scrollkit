@@ -43,6 +43,7 @@ class Pin(BaseModel):
     y: Coord
     layer: int = Field(ge=0, le=10000)
     note: constr(max_length=80) = ""
+    offset: float | None = Field(default=None, ge=-60, le=60)   # set when seen in the 3D-scan (deep) view
 
 
 class Annotations(BaseModel):

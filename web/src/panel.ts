@@ -239,6 +239,15 @@ export class Panel {
     this.ev.aids(this.state.aids);
   }
 
+  /** Turns the 3D-scan view on at `offset`, or off for null (when it is available at all). */
+  setDeepOffset(offset: number | null): void {
+    const on = this.$<HTMLInputElement>("deepOn");
+    if (offset !== null && on.disabled) return;
+    on.checked = offset !== null;
+    if (offset !== null) this.$<HTMLInputElement>("deep").value = String(offset);
+    this.readView(true);
+  }
+
   setLayer(layer: number): void {
     const el = this.$<HTMLInputElement>("layer");
     el.value = String(Math.min(Math.max(layer, 0), +el.max));
@@ -259,6 +268,13 @@ export class Panel {
   }
 
   setAutoNotink(on: boolean): void { this.$<HTMLInputElement>("autoNotink").checked = on; }
+
+  /** Text lines come from the predictions: without any, detection and the interline not-ink are unavailable. */
+  setLinesAvailable(available: boolean): void {
+    this.$<HTMLButtonElement>("detectLines").disabled = !available;
+    this.$<HTMLInputElement>("autoNotink").disabled = !available;
+    if (!available) this.linesMessage("Text lines need ink predictions; this segment has none.");
+  }
 
   shadeBandsOn(): boolean { return this.$<HTMLInputElement>("shadeBands").checked; }
 

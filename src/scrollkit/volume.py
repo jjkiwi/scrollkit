@@ -95,14 +95,14 @@ def render_tile(
         raise ValueError("fiber strength must be 0..100")
     y0, x0 = ty * TILE, tx * TILE
     if fiber > 0:
-        from .fibers import MARGIN, axes_gain, filter_image
+        from .fibers import MARGIN, axes_filter, filter_window
         m = MARGIN
         win = project(vol, level, y0 - m, x0 - m, TILE + 2 * m, TILE + 2 * m, layer, mode, radius)
         inside = win > 0
         fill = win[inside].mean() if inside.any() else 0
         src = np.where(inside, win, np.uint8(round(fill)))   # outside the segment: flat, so no false edges
-        gain = gain_fn(src) if gain_fn is not None else axes_gain(src.shape, fiber)
-        img = np.where(inside, filter_image(src, gain), 0)[m:-m, m:-m]
+        out = filter_window(src, gain_fn(src), m) if gain_fn is not None else axes_filter(src, fiber)
+        img = np.where(inside, out, 0)[m:-m, m:-m]
     else:
         img = project(vol, level, y0, x0, TILE, TILE, layer, mode, radius)
     if lo == 0 and hi == 255:

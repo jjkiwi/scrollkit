@@ -102,3 +102,23 @@ def test_gap_in_a_line_is_bridged():
     img[:, 400:660] = 40   # no ink over a 260 px stretch (~3.6 periods)
     m = find_lines(img, valid, scale=1, voxel_um=7.91 * 8)
     assert len(m.lines) == 3
+
+
+def test_background_threshold_is_smooth_between_cells():
+    """Review minor #7: no rectangular steps where neighbouring cells have different backgrounds."""
+    from scrollkit.textlines import background_threshold
+    img = np.tile(np.linspace(0, 200, 600).astype(np.uint8), (300, 1))
+    inter = np.ones_like(img, bool)
+    t = background_threshold(img, inter, q=0.5, cell=100)
+    steps = np.abs(np.diff(t[150], axis=0))
+    assert steps.max() < 5 and len(np.unique(t[150])) > 50
+
+
+def test_match_level_averages_like_the_analysed_level():
+    """Review minor #7: zoomed-in tiles are compared after averaging to the analysed resolution."""
+    from scrollkit.textlines import match_level
+    tile = np.zeros((32, 32), np.uint8)
+    tile[16, 16] = 160
+    assert match_level(tile, 1) is tile
+    out = match_level(tile, 4)
+    assert out[16, 16] == 10 and out.max() == 10

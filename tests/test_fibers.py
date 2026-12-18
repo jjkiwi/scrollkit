@@ -2,7 +2,7 @@ import numpy as np
 import zarr
 from zarr.storage import LocalStore
 
-from scrollkit.fibers import MARGIN, axes_gain, filter_image, learned_gain
+from scrollkit.fibers import MARGIN, axes_filter, axes_gain, filter_image, learned_gain
 from scrollkit.volume import TILE, SurfaceVolume, render_tile
 
 
@@ -15,7 +15,7 @@ def grid_and_stroke(h=768, w=768):
 
 def test_axes_filter_removes_grid_keeps_diagonal():
     img, grid, on = grid_and_stroke()
-    out = filter_image(img, axes_gain(img.shape, 100)).astype(float)
+    out = axes_filter(img, 100).astype(float)
     off = ~np.isclose(grid, 0) & ~on
     before = img[~on].astype(float).std()
     after = out[~on].std()
@@ -51,7 +51,26 @@ def test_no_seams_between_tiles(tmp_path):
     left = render_tile(vol, 0, 1, 1, layer=1, fiber=80)
     right = render_tile(vol, 0, 1, 2, layer=1, fiber=80)
     joined = np.concatenate([left, right], axis=1).astype(int)
-    big = filter_image(img[TILE - MARGIN : 2 * TILE + MARGIN, TILE - MARGIN : 3 * TILE + MARGIN],
-                       axes_gain((TILE + 2 * MARGIN, 2 * TILE + 2 * MARGIN), 80))
+    big = axes_filter(img[TILE - MARGIN : 2 * TILE + MARGIN, TILE - MARGIN : 3 * TILE + MARGIN], 80)
     ref = big[MARGIN:-MARGIN, MARGIN:-MARGIN].astype(int)
-    assert np.percentile(np.abs(joined - ref), 99) <= 2
+    assert np.abs(joined - ref).max() <= 1          # identical to one big render
+
+
+def _stripes_1f(h, w, seed=0):
+    """Smooth random-walk stripes along both axes plus fine noise: closer to papyrus than a sine grid."""
+    rng = np.random.default_rng(seed)
+    rows = np.cumsum(rng.normal(0, 1, h))
+    cols = np.cumsum(rng.normal(0, 1, w))
+    img = 120 + 2.0 * (rows - rows.mean())[:, None] + 2.0 * (cols - cols.mean())[None, :]
+    img += rng.normal(0, 3, (h, w))
+    return np.clip(img, 1, 255).astype(np.uint8)
+
+
+def test_no_visible_seams_on_realistic_texture_with_contrast_window(tmp_path):
+    """Review minor #5: with a narrow contrast window, tiles must equal one big render (no tile grid)."""
+    from scrollkit.volume import apply_window
+    img = _stripes_1f(768, 1280)
+    vol = _volume(tmp_path, img)
+    row = np.concatenate([render_tile(vol, 0, 1, tx, layer=1, fiber=100, lo=100, hi=160) for tx in range(1, 4)], 1)
+    ref = apply_window(axes_filter(img, 100), 100, 160)[TILE:2 * TILE, TILE:4 * TILE]
+    assert np.abs(row.astype(int) - ref.astype(int)).max() <= 1

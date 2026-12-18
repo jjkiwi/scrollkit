@@ -46,9 +46,10 @@ class LineState:
         with self.lock:
             if q not in self.thresholds:
                 cell = max(32, int(round(150 * 8 / self.scale)))
-                if len(self.thresholds) > 4:
-                    self.thresholds.clear()
-                self.thresholds[q] = background_threshold(self.mean, self.inter, q, cell)
+                if len(self.thresholds) >= 2:            # a few MB each at level 3: keep the last two
+                    self.thresholds.pop(next(iter(self.thresholds)))
+                t = background_threshold(self.mean, self.inter, q, cell)
+                self.thresholds[q] = np.clip(np.round(t), 0, 255).astype(np.uint8)
             return self.thresholds[q]
 
     def rows(self, ys: np.ndarray, xs: np.ndarray, a: np.ndarray) -> np.ndarray:
@@ -58,6 +59,16 @@ class LineState:
         return a[np.ix_(ay, ax)]
 
 
+LINES_VERSION = 2   # bump when find_lines changes, so line models cached on disk are rebuilt
+
+
+def line_cache_path(cache_dir, scroll: str, segment: str, volume: str, prediction_names) -> Path:
+    """On-disk line model, keyed by the algorithm version and the set of predictions it was computed from."""
+    import hashlib
+    h = hashlib.sha1(("v%d|" % LINES_VERSION + "|".join(sorted(prediction_names))).encode()).hexdigest()[:12]
+    return Path(cache_dir) / "textlines" / scroll / segment / f"{volume}.{h}.json"
+
+
 class NotReady(Exception):
     """The thing exists but is still being computed in the background; retry later (HTTP 503)."""
 
@@ -65,13 +76,24 @@ class NotReady(Exception):
 class _LRU:
     def __init__(self, n: int):
         self.n, self.d, self.lock = n, OrderedDict(), threading.Lock()
+        self._making: dict = {}
 
     def get_or_create(self, key, make: Callable):
         with self.lock:
             if key in self.d:
                 self.d.move_to_end(key)
                 return self.d[key]
-        obj = make()
+            klock = self._making.setdefault(key, threading.Lock())
+        with klock:   # one build per key; other keys are not held up
+            with self.lock:
+                if key in self.d:
+                    self.d.move_to_end(key)
+                    return self.d[key]
+            try:
+                obj = make()
+            finally:
+                with self.lock:
+                    self._making.pop(key, None)
         with self.lock:
             obj = self.d.setdefault(key, obj)
             self.d.move_to_end(key)
@@ -129,6 +151,8 @@ class AppState:
         info = self.segment(scroll, segment)
         if not info.predictions:
             raise Conflict(f"segment {scroll}/{segment} has no ink predictions")
+        with self._preds.lock:   # combined overlays touch every prediction on every tile: keep them all open
+            self._preds.n = max(self._preds.n, len(info.predictions) + MAX_OPEN)
         return [self.prediction(scroll, segment, volume, p.name) for p in info.predictions]
 
     def deep_reason(self, scroll: str, segment: str, volume: str) -> str | None:
@@ -138,7 +162,11 @@ class AppState:
         if not mesh_for(info, volume):
             return "this scan has no segment mesh"
         lister = getattr(self.catalog, "list_volumes", None)
-        if lister is None or not scroll_volume_for(lister(scroll), volume):
+        try:
+            volumes = lister(scroll) if lister is not None else []
+        except OSError as e:
+            return f"could not list the scroll's 3D volumes ({e})"
+        if not scroll_volume_for(volumes, volume):
             return "the scroll's 3D volume for this scan is not in the bucket"
         return None
 
@@ -234,9 +262,10 @@ class AppState:
             for i in np.linspace(0, len(pts) - 1, min(4 * n, len(pts))).astype(int) if len(pts) else []:
                 cy, cx = pts[i] * k
                 win = project(vol, level, int(cy) - size // 2, int(cx) - size // 2, size, size, layer, mode, radius)
-                if (win > 0).mean() < 0.9:
+                inside = win > 0
+                if inside.mean() < 0.6:
                     continue
-                p = fb.power(win)
+                p = fb.power(np.where(inside, win, np.uint8(round(win[inside].mean()))))   # same fill as tiles
                 acc = p if acc is None else acc + p
                 got += 1
                 if got == n:
@@ -267,7 +296,8 @@ class AppState:
         mid = vol.depth // 2
         valid = vol.read(level, slice(mid, mid + 1), slice(0, h), slice(0, w))[0] > 0
         scale = 2**level
-        path = Path(self.settings.cache_dir) / "textlines" / scroll / segment / f"{volume}.json"
+        path = line_cache_path(self.settings.cache_dir, scroll, segment, volume,
+                               [p.name for p in self.segment(scroll, segment).predictions])
         if path.exists():
             model = from_json(json.loads(path.read_text()))
         else:

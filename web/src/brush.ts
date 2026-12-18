@@ -24,6 +24,8 @@ export class Brush {
     private canvas: HTMLCanvasElement,
     private viewer: Viewer,
     private onStroke: (cls: LabelClass, radius: number, pts: [number, number][]) => Promise<void>,
+    private blocked: () => string | null = () => null,
+    private onBlocked: (why: string) => void = () => {},
   ) {
     this.ctx = canvas.getContext("2d")!;
     new ResizeObserver(() => this.resize()).observe(el);
@@ -47,6 +49,8 @@ export class Brush {
 
   private down(e: PointerEvent): void {
     if (e.button !== 0 || !this.active()) return;
+    const why = this.blocked();
+    if (why) { e.stopPropagation(); e.preventDefault(); this.onBlocked(why); return; }   // no surprise pan either
     e.stopPropagation();
     e.preventDefault();
     this.drawing = true;

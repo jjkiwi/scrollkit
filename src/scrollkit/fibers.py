@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import numpy as np
 
-MARGIN = 64            # px read around a tile so the filter has context and tiles do not seam
+MARGIN = 128           # px read around a tile so the filter has context and tiles do not seam
 KEEP = 0.015           # cycles/px: slower variations (overall brightness) are never touched
 ANGLE = np.deg2rad(3)  # angular half-width of the notch around each axis
 MIN_WIDTH = 0.003      # cycles/px: notch width close to the origin
@@ -55,4 +55,51 @@ def filter_image(img: np.ndarray, gain: np.ndarray) -> np.ndarray:
     a = img.astype(np.float32)
     m = a.mean()
     out = np.real(np.fft.ifft2(np.fft.fft2(a - m) * gain)) + m
+    return np.clip(np.round(out), 0, 255).astype(np.uint8)
+
+
+def taper(n: int, margin: int) -> np.ndarray:
+    """1-D Tukey window: 1 over the centre, cosine fade to 0 across `margin` px at both ends.
+    Tapering the window before the FFT removes the wrap-around edge that otherwise leaks into tiles."""
+    t = np.ones(n, np.float32)
+    ramp = 0.5 - 0.5 * np.cos(np.pi * (np.arange(margin) + 0.5) / margin)
+    t[:margin] = ramp
+    t[n - margin:] = ramp[::-1]
+    return t
+
+
+def filter_window(src: np.ndarray, gain: np.ndarray, margin: int) -> np.ndarray:
+    """Filter a tile window (tile + margin on every side) with a tapered FFT; returns the full window."""
+    if np.all(gain == 1):
+        return src
+    a = src.astype(np.float32)
+    m = a.mean()
+    w = taper(a.shape[0], margin)[:, None] * taper(a.shape[1], margin)[None, :]
+    out = np.real(np.fft.ifft2(np.fft.fft2((a - m) * w) * gain)) + m
+    return np.clip(np.round(out), 0, 255).astype(np.uint8)
+
+
+AXES_LEN = 95   # px; the spatial kernel reaches 2 * 47 px, inside MARGIN, so tiles match one big render exactly
+
+
+def _box(a: np.ndarray, n: int, axis: int) -> np.ndarray:
+    r = n // 2
+    pad = [(0, 0), (0, 0)]
+    pad[axis] = (r + 1, r)
+    c = np.cumsum(np.pad(a, pad, mode="reflect"), axis=axis)
+    hi = np.take(c, np.arange(n, n + a.shape[axis]), axis=axis)
+    lo = np.take(c, np.arange(0, a.shape[axis]), axis=axis)
+    return (hi - lo) / n
+
+
+def axes_filter(img: np.ndarray, strength: float, length: int = AXES_LEN) -> np.ndarray:
+    """Spatial fibre filter: the horizontal fibre component is what survives a long horizontal average but not
+    a square one (and likewise vertically); subtract both. Finite kernel, so no tile seams."""
+    s = float(np.clip(strength, 0, 100)) / 100.0
+    if s == 0:
+        return img
+    a = img.astype(np.float64)   # float64: running sums must not lose precision on large windows
+    bx, by = _box(a, length, 1), _box(a, length, 0)
+    bxy = _box(bx, length, 0)
+    out = a - s * (bx + by - 2 * bxy)
     return np.clip(np.round(out), 0, 255).astype(np.uint8)

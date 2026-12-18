@@ -4,7 +4,7 @@ export interface SegmentInfo { scroll: string; segment: string; volumes: VolumeI
 export type LabelClass = "ink" | "notink" | "erase";
 export interface Stamp { id: string; x: number; y: number; letter: string; height_mm: number; note: string; }
 export interface GuideLine { id: string; x0: number; y0: number; x1: number; y1: number; }
-export interface Pin { id: string; x: number; y: number; layer: number; note: string; }
+export interface Pin { id: string; x: number; y: number; layer: number; note: string; offset?: number | null; }
 export interface Annotations { stamps: Stamp[]; lines: GuideLine[]; pins: Pin[]; auto_notink?: boolean; }
 /** Text lines found from prediction density; all values in level-0 image px. */
 export interface LineModelJson { period: number; half: number; scale: number; lines: [number, number][][]; }
@@ -44,7 +44,7 @@ export const api = {
   exportLabels: (base: string, format: "official" | "png") =>
     fetch(`api/labels/${base}/export`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ format }),
-    }).then((r) => json<{ path: string }>(r)),
+    }).then((r) => json<{ path: string; note?: string }>(r)),
 };
 
 /** "scroll/segment/volume" path part, URL-encoded. */

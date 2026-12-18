@@ -360,3 +360,67 @@ def test_learned_fibre_gain_is_the_same_for_every_tile(lines_client):
     g1 = st.fiber_gain("S", "seg", VOL, 0, 5, "single", 0, 60)
     g2 = st.fiber_gain("S", "seg", VOL, 0, 5, "single", 0, 60)
     assert g1 is not None and g1 is g2
+
+
+def test_export_with_auto_notink_but_no_line_model_still_exports_hand_labels(tmp_path, v2_volume_store):
+    """Review minor #6: no predictions -> export the hand labels and say the interline mask was skipped."""
+    bucket = tmp_path / "bucket4"
+    bucket.mkdir()
+    s = Settings(cache_dir=tmp_path / "cache4", labels_dir=tmp_path / "labels4",
+                 cache_limit_bytes=10**9, bucket=str(bucket).replace("\\", "/"))
+    c = TestClient(create_app(s, catalog=FakeCatalog(bucket, preds=()), store_opener=lambda settings, path: v2_volume_store))
+    url = f"/api/annotations/S/seg/{VOL}"
+    doc = c.get(url).json()
+    doc["auto_notink"] = True
+    assert c.put(url, json=doc).status_code == 200
+    r = c.post(f"{LBL}/export", json={"format": "png"})
+    assert r.status_code == 200 and "skipped" in r.json()["note"]
+
+
+def test_combined_overlays_do_not_reopen_predictions_beyond_lru(tmp_path, v2_volume_store):
+    """Review minor #13: a segment with more predictions than the LRU must not re-open them on every tile."""
+    bucket = tmp_path / "bucket5"
+    bucket.mkdir()
+    names = tuple(f"p{i}.tif" for i in range(10))
+    for n in names:
+        tifffile.imwrite(bucket / n, np.full((600, 700), 200, np.uint8), tile=(64, 64), compression="zlib")
+    s = Settings(cache_dir=tmp_path / "cache5", labels_dir=tmp_path / "labels5",
+                 cache_limit_bytes=10**9, bucket=str(bucket).replace("\\", "/"))
+    c = TestClient(create_app(s, catalog=FakeCatalog(bucket, preds=names), store_opener=lambda settings, path: v2_volume_store))
+    st = c.app.state.scrollkit
+    first = st.all_predictions("S", "seg", VOL)
+    assert all(a is b for a, b in zip(first, st.all_predictions("S", "seg", VOL)))
+
+
+def test_deep_tile_rejects_bad_tile_indices(client):
+    """Review minor #10: invalid level / negative tile index -> 422, never edge data."""
+    for q in ("0/-1/0", "0/0/-3", "99/0/0"):
+        assert client.get(f"/api/tiles/deep/S/seg/{VOL}/{q}.webp").status_code == 422
+
+
+def test_segment_info_survives_a_failing_volume_listing(tmp_path, v2_volume_store):
+    """Review note: an S3 error while checking the deep view must not break loading the segment."""
+    bucket = tmp_path / "bucket6"
+    bucket.mkdir()
+
+    class Flaky(FakeCatalog):
+        def describe(self, scroll, segment):
+            info = super().describe(scroll, segment)
+            info.meshes = ["seg-on-20241024131838-7.91um.tifxyz"]   # mesh exists, so the volume list is needed
+            return info
+
+        def list_volumes(self, scroll):
+            raise OSError("S3 is having a bad day")
+    s = Settings(cache_dir=tmp_path / "c6", labels_dir=tmp_path / "l6", cache_limit_bytes=10**9,
+                 bucket=str(bucket).replace("\\", "/"))
+    c = TestClient(create_app(s, catalog=Flaky(bucket, preds=()), store_opener=lambda settings, path: v2_volume_store))
+    r = c.get("/api/segments/S/seg")
+    assert r.status_code == 200 and r.json()["volumes"][0]["deep"] is False
+
+
+def test_pin_remembers_deep_offset(client):
+    url = f"/api/annotations/S/seg/{VOL}"
+    doc = client.get(url).json()
+    doc["pins"] = [{"id": "a", "x": 1, "y": 2, "layer": 16, "note": "", "offset": -12}]
+    assert client.put(url, json=doc).status_code == 200
+    assert client.get(url).json()["pins"][0]["offset"] == -12

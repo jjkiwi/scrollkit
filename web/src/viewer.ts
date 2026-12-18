@@ -99,6 +99,11 @@ export class Viewer {
       return;
     }
     const p = this.view, ob = this.other.base;
+    if (p.deep !== null) {   // blink between the two scans' 3D reads at the same offset
+      const dq = `offset=${p.deep}&lo=${p.lo}&hi=${p.hi}`;
+      await this.add("alt", (l, y, x) => `api/tiles/deep/${ob}/${l}/${y}/${x}.webp?${dq}`, 1, this.blinking ? 1 : 0);
+      return;
+    }
     const q = this.query(p, p.mode === "diff" ? "single" : p.mode);
     await this.add("alt", (l, y, x) => `api/tiles/volume/${ob}/${l}/${y}/${x}.webp?${q}`, 1, this.blinking ? 1 : 0);
   }

@@ -21,6 +21,7 @@ from ..predictions import INK_RGB, colorize
 from ..textlines import to_json
 from .. import fibers as fb
 from ..deep import sample as deep_sample
+from ..textlines import match_level
 from ..volume import TILE, apply_window, diff_tile, render_tile
 from ..volume import project as vol_project
 from .state import AppState, Conflict, NotFound, NotReady
@@ -120,6 +121,9 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
             raise ValueError("offset must be within -60..60 voxels")
         if lo >= hi:
             raise ValueError("contrast window needs lo < hi")
+        nlev = len(st.volume(scroll, segment, volume).levels)
+        if not 0 <= level < nlev or ty < 0 or tx < 0:
+            raise ValueError(f"tile out of range (level 0..{nlev - 1}, non-negative ty/tx)")
         mesh, levels = st.deep(scroll, segment, volume)
         xyz, ok = mesh.points(level, ty, tx, offset)
         img = deep_sample(levels, xyz, ok, min(level, len(levels) - 1))
@@ -155,7 +159,8 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
         f = 2**level
         ys = (ty * TILE + np.arange(TILE)) * f
         xs = (tx * TILE + np.arange(TILE)) * f
-        keep = ls.rows(ys, xs, ls.band) & (mean > ls.rows(ys, xs, ls.threshold(q)))
+        judged = match_level(mean, max(1, ls.scale // f))   # same averaging as the threshold's level
+        keep = ls.rows(ys, xs, ls.band) & (judged > ls.rows(ys, xs, ls.threshold(q)))
         rgba = np.zeros((TILE, TILE, 4), np.uint8)
         rgba[keep, 0], rgba[keep, 1], rgba[keep, 2] = INK_RGB
         rgba[keep, 3] = np.maximum(mean[keep], 170)
@@ -187,14 +192,18 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
     def export(scroll: str, segment: str, volume: str, body: ExportIn):
         ls = st.labels(scroll, segment, volume)
         root = Path(settings.labels_dir) / "_exports" / scroll
-        extra = None
+        extra, note = None, ""
         if ann.load(_ann_dir(scroll, segment, volume)).auto_notink:
-            lst = st.line_state(scroll, segment, volume)
-            xs = np.arange(ls.shape[1])
-            extra = lambda r0, r1: lst.rows(np.arange(r0, r1), xs, lst.inter)  # noqa: E731
+            try:
+                lst = st.line_state(scroll, segment, volume)
+            except (Conflict, ValueError) as e:
+                note = f"space between lines skipped as not-ink: {e}"
+            else:
+                xs = np.arange(ls.shape[1])
+                extra = lambda r0, r1: lst.rows(np.arange(r0, r1), xs, lst.inter)  # noqa: E731
         path = (ex.export_official(ls, root, extra_notink=extra) if body.format == "official"
                 else ex.export_png(ls, root / "png", extra_notink=extra))
-        return {"path": str(path)}
+        return {"path": str(path), "note": note}
 
     def _ann_dir(scroll: str, segment: str, volume: str) -> Path:
         st.volume(scroll, segment, volume)  # 404 for anything that is not a real volume of the segment
@@ -202,7 +211,7 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
 
     @app.get("/api/annotations/{scroll}/{segment}/{volume}")
     def get_annotations(scroll: str, segment: str, volume: str):
-        return ann.load(_ann_dir(scroll, segment, volume)).model_dump()
+        return ann.load(_ann_dir(scroll, segment, volume)).model_dump(exclude_none=True)
 
     @app.put("/api/annotations/{scroll}/{segment}/{volume}")
     def put_annotations(scroll: str, segment: str, volume: str, body: ann.Annotations):

@@ -178,17 +178,44 @@ def band_masks(model: LineModel, shape: tuple[int, int], scale: int,
 
 
 def background_threshold(img: np.ndarray, inter: np.ndarray, q: float = 0.98, cell: int = 150) -> np.ndarray:
-    """Per-pixel threshold: q-quantile of interline values in the 3x3 cell neighbourhood (255 if too few)."""
+    """Per-pixel threshold: q-quantile of interline values in each cell's 3x3 neighbourhood, taken at the cell
+    centres and interpolated bilinearly between them (no rectangular steps). 255 where too few samples."""
     h, w = img.shape
-    out = np.full((h, w), 255.0, np.float32)
-    for y0 in range(0, h, cell):
-        for x0 in range(0, w, cell):
+    ny, nx = -(-h // cell), -(-w // cell)
+    grid = np.full((ny, nx), 255.0, np.float32)
+    for j in range(ny):
+        for i in range(nx):
+            y0, x0 = j * cell, i * cell
             ys = slice(max(0, y0 - cell), y0 + 2 * cell)
             xs = slice(max(0, x0 - cell), x0 + 2 * cell)
             bg = img[ys, xs][inter[ys, xs]]
             if bg.size >= 500:
-                out[y0 : y0 + cell, x0 : x0 + cell] = np.quantile(bg, q)
-    return out
+                grid[j, i] = np.quantile(bg, q)
+    cy = np.clip((np.arange(h) + 0.5) / cell - 0.5, 0, ny - 1)
+    cx = np.clip((np.arange(w) + 0.5) / cell - 0.5, 0, nx - 1)
+    y0 = np.minimum(np.floor(cy).astype(int), max(ny - 2, 0))
+    x0 = np.minimum(np.floor(cx).astype(int), max(nx - 2, 0))
+    y1, x1 = np.minimum(y0 + 1, ny - 1), np.minimum(x0 + 1, nx - 1)
+    fy, fx = (cy - y0)[:, None], (cx - x0)[None, :]
+    g = grid
+    return (g[np.ix_(y0, x0)] * (1 - fy) * (1 - fx) + g[np.ix_(y0, x1)] * (1 - fy) * fx
+            + g[np.ix_(y1, x0)] * fy * (1 - fx) + g[np.ix_(y1, x1)] * fy * fx).astype(np.float32)
+
+
+def match_level(tile: np.ndarray, factor: int) -> np.ndarray:
+    """Box-average a tile over `factor` px so a zoomed-in view is judged at the analysed resolution (its noise
+    is what the background threshold was measured on). factor 1 returns the tile unchanged."""
+    if factor <= 1:
+        return tile
+    a = tile.astype(np.float64)
+    for axis in (0, 1):
+        r = factor // 2
+        pad = [(0, 0), (0, 0)]
+        pad[axis] = (r + 1, factor - r - 1)
+        c = np.cumsum(np.pad(a, pad, mode="edge"), axis=axis)
+        n = a.shape[axis]
+        a = (np.take(c, np.arange(factor, factor + n), axis=axis) - np.take(c, np.arange(0, n), axis=axis)) / factor
+    return np.round(a).astype(np.uint8)
 
 
 def to_json(m: LineModel) -> dict:

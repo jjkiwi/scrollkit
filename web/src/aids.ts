@@ -34,6 +34,7 @@ export class Aids {
     private viewer: Viewer,
     private onChange: (doc: Annotations) => Promise<void>,
     private layer: () => number,
+    private offset: () => number | null = () => null,
   ) {
     this.ctx = canvas.getContext("2d")!;
     new ResizeObserver(() => this.resize()).observe(el);
@@ -107,7 +108,8 @@ export class Aids {
     const n = this.doc.pins.length + 1;
     const note = window.prompt(`Note for place #${n} (layer ${this.layer()}):`, "");
     if (note === null) return;
-    this.doc.pins.push({ id: newId(), x, y, layer: this.layer(), note: note.slice(0, 80) });
+    const off = this.offset();
+    this.doc.pins.push({ id: newId(), x, y, layer: this.layer(), note: note.slice(0, 80), ...(off === null ? {} : { offset: off }) });
     this.commit();
   }
 

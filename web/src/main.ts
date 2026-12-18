@@ -1,4 +1,5 @@
 import { resultStillCurrent } from "./stale";
+import { paintBlockReason, strokeLayer } from "./deepview";
 import "./style.css";
 import { api, HttpError, segBase, type SegmentInfo, type VolumeInfo } from "./api";
 import { Aids } from "./aids";
@@ -20,10 +21,10 @@ let viewTimer = 0;
 const brush = new Brush($("viewer"), $("brushCanvas") as HTMLCanvasElement, viewer, async (cls, radius, pts) => {
   if (!vol || !pts.length) return;
   try {
-    await api.stroke(base, cls, radius, pts, panel.state.view.layer);
+    await api.stroke(base, cls, radius, pts, strokeLayer(panel.state.view, vol.depth));
     await viewer.refreshLabels();
   } catch (e) { status("Stroke failed: " + (e as Error).message); }
-});
+}, () => paintBlockReason(panel.state.view.deep), (why) => status(why));
 
 const aids = new Aids($("viewer"), $("aidsCanvas") as HTMLCanvasElement, viewer, async (doc) => {
   if (!vol) return;
@@ -35,7 +36,7 @@ const aids = new Aids($("viewer"), $("aidsCanvas") as HTMLCanvasElement, viewer,
       ? "Not saved: the scrollkit server is out of date. Stop it (Ctrl+C) and run `scrollkit serve` again."
       : "Saving aids failed: " + msg);
   }
-}, () => panel.state.view.layer);
+}, () => panel.state.view.layer, () => panel.state.view.deep);
 
 const panel = new Panel($("panel"), {
   view: (v) => {
@@ -62,12 +63,16 @@ const panel = new Panel($("panel"), {
     const p = aids.doc.pins.find((q) => q.id === id);
     if (!p) return;
     panel.setLayer(p.layer);
+    panel.setDeepOffset(p.offset ?? null);
     viewer.centerOn(p.x, p.y);
   },
   exportLabels: async (format) => {
     if (!vol) return;
     panel.exportMessage("exporting…");
-    try { panel.exportMessage("Saved: " + (await api.exportLabels(base, format)).path); }
+    try {
+      const r = await api.exportLabels(base, format);
+      panel.exportMessage("Saved: " + r.path + (r.note ? ` (${r.note})` : ""));
+    }
     catch (e) { panel.exportMessage("Export failed: " + (e as Error).message); }
   },
 });
@@ -136,6 +141,7 @@ async function chooseVolume(name: string, layer?: number, at?: { x: number; y: n
   aids.setDoc({ stamps: [], lines: [], pins: [] }, voxelUm);
   aids.bands = null;
   panel.linesMessage("");
+  panel.setLinesAvailable(preds.length > 0);
   try {
     aids.setDoc(await api.annotations(base), voxelUm);
     panel.setPins(aids.doc.pins);
