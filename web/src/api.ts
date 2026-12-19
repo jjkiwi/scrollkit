@@ -47,6 +47,10 @@ export const api = {
     fetch(`api/labels/${base}/export`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ format }),
     }).then((r) => json<{ path: string; note?: string }>(r)),
+  export3d: (base: string, below: number, above: number) =>
+    fetch(`api/labels/${base}/export3d`, {
+      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ below, above }),
+    }).then((r) => json<{ path: string; voxels: { ink: number; notink: number } }>(r)),
 };
 
 /** "scroll/segment/volume" path part, URL-encoded. */

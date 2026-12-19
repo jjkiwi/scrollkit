@@ -13,6 +13,7 @@ export interface PanelEvents {
   brush(px: number): void;
   undo(): void;
   exportLabels(format: "official" | "png"): void;
+  export3d(below: number, above: number): void;
   aids(p: AidParams): void;
   repeatLine(): void;
   clearAids(): void;
@@ -80,6 +81,8 @@ export const PANEL_HTML = `
 <ol id="pinList" class="pins"></ol>
 <h3>Export</h3>
 <div class="row"><button id="expOfficial">Official (zarr)</button><button id="expPng">PNG</button></div>
+<div class="row" title="Each labelled surface pixel becomes a run of voxels along the surface normal, in the scroll's 3D volume (0 none, 1 not ink, 2 ink)"><button id="exp3d">3D labels (scroll volume)</button>
+<label>± <input id="exp3dThick" type="number" min="0" max="60" value="2" style="width:3.5em"> vox</label></div>
 <p id="exportMsg" class="msg"></p>
 <h3>Keys</h3>
 <p class="keys">[ ] layer · F fibre filter · B blink scans · M mirror · 1 ink · 2 not ink · E erase · V pan · D depth probe · G letter · L line · K place pin · Shift+click delete aid · Space+drag pan · Ctrl+Z undo · P prediction</p>`;
@@ -121,6 +124,10 @@ export class Panel {
     this.$("undo").addEventListener("click", () => ev.undo());
     this.$("expOfficial").addEventListener("click", () => ev.exportLabels("official"));
     this.$("expPng").addEventListener("click", () => ev.exportLabels("png"));
+    this.$("exp3d").addEventListener("click", () => {
+      const t = Math.max(0, Math.min(60, Math.round(Number(this.$<HTMLInputElement>("exp3dThick").value) || 0)));
+      ev.export3d(t, t);
+    });
     this.$("aidLetter").innerHTML = [..."ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ"].map((l) => `<option>${l}</option>`).join("");
     this.$<HTMLSelectElement>("aidLetter").value = "Τ";
     ["aidsOn", "aidLetter", "aidH", "aidSpacing", "aidCount"].forEach((id) => this.$(id).addEventListener("input", () => this.readAids()));
@@ -213,6 +220,9 @@ export class Panel {
     el.disabled = !available;
     if (!available && el.checked) { el.checked = false; this.readView(false); }
     this.$("deepMsg").textContent = available ? "" : `3D scan view unavailable: ${reason ?? "unknown"}`;
+    const b = this.$<HTMLButtonElement>("exp3d");
+    b.disabled = !available;
+    b.title = available ? "Project the hand labels into the scroll's 3D volume" : `Unavailable: ${reason ?? "unknown"}`;
   }
 
   toggleFiber(): void {

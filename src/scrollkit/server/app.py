@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import asdict
+import json
 from pathlib import Path
 from typing import Literal
 
@@ -9,7 +10,7 @@ import numpy as np
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from .. import annotations as ann
 from .. import consensus as cs
@@ -39,6 +40,11 @@ class StrokeIn(BaseModel):
 
 class ExportIn(BaseModel):
     format: Literal["official", "png"] = "official"
+
+
+class Export3dIn(BaseModel):
+    below: int = Field(default=2, ge=0, le=60)
+    above: int = Field(default=2, ge=0, le=60)
 
 
 def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
@@ -221,6 +227,24 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
         path = (ex.export_official(ls, root, extra_notink=extra) if body.format == "official"
                 else ex.export_png(ls, root / "png", extra_notink=extra))
         return {"path": str(path), "note": note}
+
+    @app.post("/api/labels/{scroll}/{segment}/{volume}/export3d")
+    def export3d(scroll: str, segment: str, volume: str, body: Export3dIn):
+        """Hand labels projected along the surface normal into the scroll's 3D volume (sparse OME-Zarr)."""
+        import datetime as _dt
+
+        from ..catalog import scroll_volume_for
+        from ..dicom import scroll_voxel_um
+        from ..project3d import project_labels
+        ls = st.labels(scroll, segment, volume)
+        mesh, levels = st.deep(scroll, segment, volume)       # 409 with the reason when there is no mesh/volume
+        sv = scroll_volume_for(st.catalog.list_volumes(scroll), volume)
+        out = (Path(settings.labels_dir) / "_exports3d" / scroll / segment / volume
+               / _dt.date.today().strftime("%Y%m%d"))
+        path = project_labels(ls, mesh, tuple(levels[0].shape), out, below=body.below, above=body.above,
+                              voxel_um=scroll_voxel_um(sv.name), extra_attrs={"scroll_volume": sv.name})
+        info = json.loads((path / "labels3d.json").read_text())
+        return {"path": str(path / "labels3d.zarr"), "voxels": info["voxels"], "bbox": info["bbox"]}
 
     def _ann_dir(scroll: str, segment: str, volume: str) -> Path:
         st.volume(scroll, segment, volume)  # 404 for anything that is not a real volume of the segment

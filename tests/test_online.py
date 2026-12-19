@@ -135,3 +135,60 @@ def test_online_deep_offset_matches_surface_layers(settings):
         cors = {L: np.corrcoef(img[ok], project(surf, 0, ty * 256, tx * 256, 256, 256, L).astype(float)[ok])[0, 1]
                 for L in (12, 16, 20)}
         assert max(cors, key=cors.get) == 16 + k and cors[16 + k] > 0.6, (k, cors)
+
+
+def _demo_deep(settings):
+    from zarr.storage import FsspecStore
+
+    from scrollkit.catalog import load_tifxyz, mesh_for, scroll_volume_for
+    from scrollkit.deep import SurfaceMesh
+    from scrollkit.dicom import open_scroll_volume
+    from scrollkit.volume import SurfaceVolume
+
+    cat = Catalog(settings)
+    info = cat.describe(DEMO_SCROLL, DEMO_SEG)
+    root = f"{DEMO_SCROLL}/segments/{DEMO_SEG}"
+    mesh = SurfaceMesh(load_tifxyz(cat.fs, f"{settings.bucket}/{root}/mesh/{mesh_for(info, DEMO_VOL)}"), (12600, 13740))
+    sv = scroll_volume_for(cat.list_volumes(DEMO_SCROLL), DEMO_VOL)
+    opts = {"anon": True}
+    levels = open_scroll_volume(FsspecStore.from_url(f"s3://{settings.bucket}/{sv.path}", storage_options=opts, read_only=True))
+    surf = SurfaceVolume.open(FsspecStore.from_url(f"s3://{settings.bucket}/{root}/surface-volumes/{DEMO_VOL}.zarr",
+                                                   storage_options=opts, read_only=True))
+    return mesh, levels, surf, sv
+
+
+def test_online_depth_probe_matches_surface_layers(settings):
+    """The 3D profile (offset k) follows the segment's own profile (layer 16 + k) at real points."""
+    import numpy as np
+
+    from scrollkit.deep import probe
+    from scrollkit.volume import probe_layers
+
+    mesh, levels, surf, _ = _demo_deep(settings)
+    a, b = [], []
+    for x, y in ((5600, 5800), (5900, 5900), (6200, 6100)):
+        lay = probe_layers(surf, x, y, r=2)
+        _, deep = probe(mesh, levels, x, y, range(-8, 9), r=2)
+        for k, v in zip(range(-8, 9), deep):
+            if v is not None and lay[16 + k] is not None:
+                a.append(v)
+                b.append(lay[16 + k])
+    assert len(a) > 30 and np.corrcoef(a, b)[0, 1] > 0.6
+
+
+def test_online_labels_project_onto_the_scroll_volume(settings, tmp_path):
+    import json
+
+    from scrollkit.labels import LabelStore
+    from scrollkit.project3d import project_labels
+
+    mesh, levels, _, sv = _demo_deep(settings)
+    ls = LabelStore(tmp_path / "labels", DEMO_SCROLL, DEMO_SEG, DEMO_VOL, (12600, 13740))
+    ls.apply_stroke("ink", [(5600.0, 5800.0), (5700.0, 5800.0)], 6.0)
+    out = project_labels(ls, mesh, tuple(levels[0].shape), tmp_path / "out", below=0, above=0)
+    info = json.loads((out / "labels3d.json").read_text())
+    labelled = int((ls.ink_array()[5790:5811, 5590:5711] > 0).sum())
+    assert 0.6 * labelled <= info["voxels"]["ink"] <= 1.05 * labelled
+    p, _, ok = mesh.at(5650, 5800)
+    bb = info["bbox"]
+    assert ok and all(bb[a][0] - 2 <= v <= bb[a][1] + 2 for a, v in zip("xyz", p))

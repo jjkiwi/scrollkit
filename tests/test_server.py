@@ -433,3 +433,11 @@ def test_probe_endpoint_layers_and_no_deep_reason(client):
     assert len(j["layers"]) == 33 and j["layers"][5] == 50.0       # the fixture's flat 50 block
     assert j["deep"] is None and "mesh" in j["deep_reason"]
     assert client.get(f"/api/probe/S/seg/{VOL}?x=-5&y=0").status_code == 422
+
+
+def test_export3d_needs_a_mesh_and_validates_thickness(client):
+    client.post(f"{LBL}/stroke", json={"cls": "ink", "points": [[330, 230]], "radius": 3})
+    r = client.post(f"{LBL}/export3d", json={"below": 2, "above": 2})
+    assert r.status_code == 409 and "mesh" in r.json()["detail"]
+    assert client.post(f"{LBL}/export3d", json={"below": -1, "above": 2}).status_code == 422
+    assert client.post(f"{LBL}/export3d", json={"below": 100, "above": 100}).status_code == 422

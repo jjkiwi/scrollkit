@@ -84,6 +84,15 @@ const panel = new Panel($("panel"), {
     }
     catch (e) { panel.exportMessage("Export failed: " + (e as Error).message); }
   },
+  export3d: async (below, above) => {
+    if (!vol) return;
+    panel.exportMessage("projecting labels into the 3D volume…");
+    try {
+      const r = await api.export3d(base, below, above);
+      panel.exportMessage(`Saved: ${r.path} (${r.voxels.ink.toLocaleString()} ink, ${r.voxels.notink.toLocaleString()} not-ink voxels)`);
+    }
+    catch (e) { panel.exportMessage("3D export failed: " + (e as Error).message); }
+  },
 });
 
 
