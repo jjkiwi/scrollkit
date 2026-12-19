@@ -74,3 +74,37 @@ def test_only_chunks_with_labels_are_written(tmp_path):
     out = project_labels(s, mesh, (200, 800, 1000), tmp_path / "out")
     chunks = [p for p in (out / "labels3d.zarr" / "0" / "c").rglob("*") if p.is_file()]
     assert len(chunks) == 1
+
+
+def test_projection_memory_stays_small_per_voxel(tmp_path):
+    import tracemalloc
+    s = _store(tmp_path)
+    for y in range(100, 700, 40):
+        s.apply_stroke("ink", [(100.0, float(y)), (900.0, float(y))], 20.0)     # ~480k labelled pixels
+    mesh = SurfaceMesh(flat_mesh(), (800, 1000))
+    tracemalloc.start()
+    out = project_labels(s, mesh, (200, 800, 1000), tmp_path / "out", below=2, above=2)
+    peak = tracemalloc.get_traced_memory()[1]
+    tracemalloc.stop()
+    _, _, info = _read(out)
+    n = info["voxels"]["ink"]
+    assert n > 2_000_000
+    assert peak < 20 * n, (peak, n)       # a few bytes per voxel, not a dozen int64 copies
+
+
+def test_each_export_gets_its_own_folder_and_a_second_concurrent_one_is_refused(tmp_path):
+    import datetime as dt
+
+    from scrollkit.project3d import busy, export_dir
+    t = dt.datetime(2026, 12, 19, 14, 3, 7)
+    a = export_dir(tmp_path, 2, 2, t)
+    b = export_dir(tmp_path, 4, 4, t)
+    assert a != b and a.parent == tmp_path and "20261219" in a.name and "pm2" in a.name
+    a.mkdir()
+    assert export_dir(tmp_path, 2, 2, t) != a                     # same second, same thickness: still new
+    with busy(("S", "seg", "v")):
+        with pytest.raises(RuntimeError, match="already"):
+            with busy(("S", "seg", "v")):
+                pass
+    with busy(("S", "seg", "v")):                                  # released after the first finished
+        pass

@@ -32,7 +32,9 @@ def project_labels(store: LabelStore, mesh: SurfaceMesh, vol_shape: tuple[int, i
         raise ValueError("thickness must be 0..120 voxels in total (below, above >= 0)")
     h, w = store.shape
     ink_a, not_a = store.ink_array(), store.notink_array()
-    keys, classes, total = [], [], 0
+    # voxels are bucketed per 128^3 chunk as compact (int32 index inside the chunk, uint8 class) pairs
+    buckets: dict[tuple[int, int, int], list[tuple[np.ndarray, np.ndarray]]] = {}
+    total = 0
     zmax, ymax, xmax = vol_shape
     for ty in range(-(-h // TILE)):
         for tx in range(-(-w // TILE)):
@@ -50,32 +52,29 @@ def project_labels(store: LabelStore, mesh: SurfaceMesh, vol_shape: tuple[int, i
                 sel = ok & (lab > 0)
                 if not sel.any():
                     continue
-                idx = np.round(xyz[sel]).astype(np.int64)            # (n, xyz)
-                inside = ((idx >= 0) & (idx < np.array([xmax, ymax, zmax]))).all(1)
-                idx = idx[inside]
+                idx = np.round(xyz[sel]).astype(np.int32)              # (n, xyz)
+                inside = ((idx >= 0) & (idx < np.array([xmax, ymax, zmax], np.int32))).all(1)
+                idx, cls = idx[inside], lab[sel][inside]
                 total += len(idx)
                 if total > max_voxels:
                     raise ValueError(f"more than {max_voxels:,} labelled voxels: use a smaller thickness "
                                      "(below/above) or export fewer labels")
-                keys.append((idx[:, 2] * ymax + idx[:, 1]) * xmax + idx[:, 0])
-                classes.append(lab[sel][inside])
-    key = np.concatenate(keys) if keys else np.zeros(0, np.int64)
-    cls = np.concatenate(classes) if classes else np.zeros(0, np.uint8)
-    if len(key):
-        order = np.lexsort((cls, key))                                 # per voxel, highest class last
-        key, cls = key[order], cls[order]
-        last = np.r_[key[1:] != key[:-1], True]
-        key, cls = key[last], cls[last]
-    z, rem = np.divmod(key, ymax * xmax)
-    y, x = np.divmod(rem, xmax)
+                cz, cy, cx = idx[:, 2] // CHUNK3, idx[:, 1] // CHUNK3, idx[:, 0] // CHUNK3
+                local = ((idx[:, 2] % CHUNK3) * CHUNK3 + idx[:, 1] % CHUNK3) * CHUNK3 + idx[:, 0] % CHUNK3
+                cid = (cz * 4096 + cy) * 4096 + cx
+                for c in np.unique(cid):
+                    m = cid == c
+                    key = (int(c // (4096 * 4096)), int(c // 4096 % 4096), int(c % 4096))
+                    buckets.setdefault(key, []).append((local[m].astype(np.int32), cls[m]))
 
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
-    um = voxel_um or 0.0
+    um = voxel_um or 1.0          # OME scale must be positive; unknown size -> 1 voxel unit
     attrs = {
         "ome": {"version": "0.5", "multiscales": [{
             "name": "labels3d",
-            "axes": [{"name": a, "type": "space", "unit": "micrometer"} for a in ("z", "y", "x")],
+            "axes": [dict({"name": a, "type": "space"}, **({"unit": "micrometer"} if voxel_um else {}))
+                     for a in ("z", "y", "x")],
             "datasets": [{"path": "0", "coordinateTransformations": [{"type": "scale", "scale": [um] * 3}]}],
         }]},
         "scrollkit": dict({"values": {"unlabelled": 0, "notink": CLASS_NOTINK, "ink": CLASS_INK},
@@ -88,20 +87,53 @@ def project_labels(store: LabelStore, mesh: SurfaceMesh, vol_shape: tuple[int, i
     arr = g.create_array("0", shape=vol_shape, dtype="uint8", chunks=(CHUNK3,) * 3, fill_value=0,
                          compressors=BloscCodec(cname="zstd", clevel=3, shuffle="bitshuffle", typesize=1),
                          dimension_names=("z", "y", "x"), config={"write_empty_chunks": False})
-    if len(key):
-        cid = (z // CHUNK3 * 10**6 + y // CHUNK3) * 10**6 + x // CHUNK3
-        order = np.argsort(cid, kind="stable")
-        z, y, x, cls, cid = z[order], y[order], x[order], cls[order], cid[order]
-        starts = np.r_[0, np.nonzero(np.diff(cid))[0] + 1, len(cid)]
-        for a, b in zip(starts[:-1], starts[1:]):
-            cz, cy, cx = z[a] // CHUNK3 * CHUNK3, y[a] // CHUNK3 * CHUNK3, x[a] // CHUNK3 * CHUNK3
-            ez, ey, ex = min(cz + CHUNK3, zmax), min(cy + CHUNK3, ymax), min(cx + CHUNK3, xmax)
-            block = np.zeros((ez - cz, ey - cy, ex - cx), np.uint8)
-            block[z[a:b] - cz, y[a:b] - cy, x[a:b] - cx] = cls[a:b]
-            arr[cz:ez, cy:ey, cx:ex] = block
-    bbox = None if not len(key) else {"z": [int(z.min()), int(z.max())], "y": [int(y.min()), int(y.max())],
-                                      "x": [int(x.min()), int(x.max())]}
-    info = {"voxels": {"ink": int((cls == CLASS_INK).sum()), "notink": int((cls == CLASS_NOTINK).sum())},
+    n_ink = n_not = 0
+    bmin, bmax = np.full(3, np.iinfo(np.int64).max), np.full(3, -1)
+    for (cz, cy, cx), parts in sorted(buckets.items()):
+        z0, y0, x0 = cz * CHUNK3, cy * CHUNK3, cx * CHUNK3
+        ez, ey, ex = min(z0 + CHUNK3, zmax), min(y0 + CHUNK3, ymax), min(x0 + CHUNK3, xmax)
+        full = np.zeros(CHUNK3 ** 3, np.uint8)
+        for loc, c in parts:
+            np.maximum.at(full, loc, c)                               # ink (2) wins over not ink (1)
+        buckets[(cz, cy, cx)] = []                                     # free as we go
+        full = full.reshape(CHUNK3, CHUNK3, CHUNK3)
+        n_ink += int((full == CLASS_INK).sum())
+        n_not += int((full == CLASS_NOTINK).sum())
+        nz = np.argwhere(full)
+        bmin = np.minimum(bmin, nz.min(0) + (z0, y0, x0))
+        bmax = np.maximum(bmax, nz.max(0) + (z0, y0, x0))
+        arr[z0:ez, y0:ey, x0:ex] = full[: ez - z0, : ey - y0, : ex - x0]
+    bbox = None if bmax[0] < 0 else {a: [int(bmin[i]), int(bmax[i])] for i, a in enumerate("zyx")}
+    info = {"voxels": {"ink": n_ink, "notink": n_not},
             "bbox": bbox, "shape": list(vol_shape), **attrs["scrollkit"]}
     (out / "labels3d.json").write_text(json.dumps(info, indent=1))
+    return out
+
+
+_running: set = set()
+_running_lock = __import__("threading").Lock()
+
+
+@__import__("contextlib").contextmanager
+def busy(key):
+    """At most one 3D export per (scroll, segment, volume) at a time; a second one is refused."""
+    with _running_lock:
+        if key in _running:
+            raise RuntimeError("a 3D export of these labels is already running: wait for it to finish")
+        _running.add(key)
+    try:
+        yield
+    finally:
+        with _running_lock:
+            _running.discard(key)
+
+
+def export_dir(root: Path, below: int, above: int, now: _dt.datetime | None = None) -> Path:
+    """A new folder per export (date-time and thickness in its name), so exports never overwrite each other."""
+    now = now or _dt.datetime.now()
+    base = f"{now:%Y%m%d-%H%M%S}-pm{below}" + ("" if above == below else f"-{above}")
+    out, n = Path(root) / base, 1
+    while out.exists():
+        n += 1
+        out = Path(root) / f"{base}-{n}"
     return out

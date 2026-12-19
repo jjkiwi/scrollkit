@@ -441,3 +441,26 @@ def test_export3d_needs_a_mesh_and_validates_thickness(client):
     assert r.status_code == 409 and "mesh" in r.json()["detail"]
     assert client.post(f"{LBL}/export3d", json={"below": -1, "above": 2}).status_code == 422
     assert client.post(f"{LBL}/export3d", json={"below": 100, "above": 100}).status_code == 422
+
+
+def test_probe_keeps_the_layer_profile_when_the_3d_read_fails(tmp_path, v2_volume_store):
+    """Review: mesh listed and volume listed, but the mesh files cannot be read -> still 200 with layers."""
+    from scrollkit.catalog import VolumeInfo
+    bucket = tmp_path / "bucket7"
+    bucket.mkdir()
+
+    class Broken(FakeCatalog):
+        def describe(self, scroll, segment):
+            info = super().describe(scroll, segment)
+            info.meshes = ["seg-on-20241024131838-7.91um.tifxyz"]
+            return info
+
+        def list_volumes(self, scroll):
+            return [VolumeInfo(name="20241024131838-7.910um-53keV-masked", path="S/volumes/x.zarr")]
+    s = Settings(cache_dir=tmp_path / "c7", labels_dir=tmp_path / "l7", cache_limit_bytes=10**9,
+                 bucket=str(bucket).replace("\\", "/"))
+    c = TestClient(create_app(s, catalog=Broken(bucket, preds=()), store_opener=lambda settings, path: v2_volume_store))
+    r = c.get(f"/api/probe/S/seg/{VOL}?x=330&y=230")
+    assert r.status_code == 200, r.text
+    j = r.json()
+    assert len(j["layers"]) == 33 and j["deep"] is None and j["deep_reason"]

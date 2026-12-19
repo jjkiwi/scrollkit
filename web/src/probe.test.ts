@@ -18,3 +18,11 @@ describe("depth probe chart", () => {
     expect(layerAtX(g.layers[20]![0], g)).toBe(20);
   });
 });
+
+describe("depth probe with a surface volume that is not 33 layers deep", () => {
+  it("draws offset 0 at the middle layer (where the mesh is), not at 16", () => {
+    const layers = Array.from({ length: 65 }, (_, i) => i);
+    const g = profileGeometry(layers, { offsets: [0], values: [10] }, 600, 100);
+    expect(g.deep[0]![0]).toBeCloseTo(g.layers[32]![0], 5);
+  });
+});

@@ -17,6 +17,9 @@ const viewer = new Viewer($("viewer"));
 let seg: SegmentInfo | null = null;
 let vol: VolumeInfo | null = null;
 let base = "";
+let lastProbe: ProbeResult | null = null;
+let probeGeom: Geometry | null = null;
+let probeSeq = 0;   // only the newest probe request may draw
 let viewTimer = 0;
 
 const brush = new Brush($("viewer"), $("brushCanvas") as HTMLCanvasElement, viewer, async (cls, radius, pts) => {
@@ -87,11 +90,13 @@ const panel = new Panel($("panel"), {
   export3d: async (below, above) => {
     if (!vol) return;
     panel.exportMessage("projecting labels into the 3D volume…");
+    panel.export3dRunning(true);
     try {
       const r = await api.export3d(base, below, above);
       panel.exportMessage(`Saved: ${r.path} (${r.voxels.ink.toLocaleString()} ink, ${r.voxels.notink.toLocaleString()} not-ink voxels)`);
     }
     catch (e) { panel.exportMessage("3D export failed: " + (e as Error).message); }
+    finally { panel.export3dRunning(false); }
   },
 });
 
@@ -142,6 +147,7 @@ async function chooseVolume(name: string, layer?: number, at?: { x: number; y: n
   if (!seg) return;
   vol = seg.volumes.find((v) => v.name === name)!;
   base = segBase(seg.scroll, seg.segment, vol.name);
+  lastProbe = null; probeGeom = null; probeSeq++; panel.clearProbe();   // never show another segment's profile
   panel.setDepth(vol.depth, layer);
   const preds = seg.predictions;
   const preferred = preds.find((p) => p.volume_hint === vol!.name)?.name ?? null;
@@ -260,8 +266,6 @@ async function detectLines(addGuides = true): Promise<void> {
 }
 
 // ---- depth probe (D) -------------------------------------------------------------------------------
-let lastProbe: ProbeResult | null = null;
-let probeGeom: Geometry | null = null;
 
 function probeCurrent(): number {
   const v = panel.state.view;
@@ -279,10 +283,11 @@ $("viewer").addEventListener("pointerdown", async (e) => {
   const r = $("viewer").getBoundingClientRect();
   const [x, y] = viewer.toImage(e.clientX - r.left, e.clientY - r.top);
   const startedFor = base;
+  const seq = ++probeSeq;
   panel.probeMessage(`Probing x ${Math.round(x)}, y ${Math.round(y)}…`);
   try {
     const p = await api.probe(startedFor, x, y);
-    if (!resultStillCurrent(startedFor, base)) return;
+    if (!resultStillCurrent(startedFor, base) || seq !== probeSeq) return;
     lastProbe = p;
     redrawProbe();
     const known = p.layers.map((v, i) => [v, i] as const).filter(([v]) => v !== null) as [number, number][];

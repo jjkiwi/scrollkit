@@ -4,10 +4,12 @@ export interface ProbeResult { x: number; y: number; layers: (number | null)[]; 
 type Pt = [number, number] | null;
 export interface Geometry { layers: Pt[]; deep: Pt[]; x0: number; x1: number; w: number; }
 
-const MID = 16; // offset k of the 3D read looks like layer 16 + k
+/** Offset 0 of the 3D read is the mesh surface = the middle layer of the surface volume (16 of 33). */
+export const midLayer = (depth: number): number => Math.floor(depth / 2);
 
-/** Chart coordinates: x in "layer units" (offset k drawn at layer 16+k), y scaled to the min..max of all values. */
+/** Chart coordinates: x in "layer units" (offset k drawn at the middle layer + k), y scaled to the min..max of all values. */
 export function profileGeometry(layers: (number | null)[], deep: DeepProfile | null, w: number, h: number): Geometry {
+  const MID = midLayer(layers.length);
   const x0 = deep ? Math.min(0, MID + Math.min(...deep.offsets)) : 0;
   const x1 = deep ? Math.max(layers.length - 1, MID + Math.max(...deep.offsets)) : layers.length - 1;
   const vals = [...layers, ...(deep?.values ?? [])].filter((v): v is number => v !== null);
@@ -21,7 +23,7 @@ export function profileGeometry(layers: (number | null)[], deep: DeepProfile | n
   };
 }
 
-/** Chart x (px) -> nearest layer index (may be outside 0..32 for the 3D part: then it is 16 + offset). */
+/** Chart x (px) -> nearest layer index (may be outside 0..32 for the 3D part: then it is middle + offset). */
 export function layerAtX(x: number, g: Geometry): number {
   return Math.round(g.x0 + (x / g.w) * (g.x1 - g.x0));
 }

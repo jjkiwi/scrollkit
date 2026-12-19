@@ -144,7 +144,7 @@ def diff_tile(a: SurfaceVolume, b: SurfaceVolume, level: int, ty: int, tx: int, 
 
 def probe_layers(vol: SurfaceVolume, x: float, y: float, r: int = 2) -> list[float | None]:
     """Mean brightness of a (2r+1)^2 patch around level-0 pixel (x, y) in every layer; None where no data."""
-    xi, yi = int(round(x)), int(round(y))
+    xi, yi = int(np.floor(x)), int(np.floor(y))     # pixel i covers [i, i+1), as labels do
     box = vol.read(0, slice(0, vol.depth), slice(yi - r, yi + r + 1), slice(xi - r, xi + r + 1))
     out: list[float | None] = []
     for layer in box:

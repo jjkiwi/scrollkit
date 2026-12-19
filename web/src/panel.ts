@@ -124,8 +124,10 @@ export class Panel {
     this.$("undo").addEventListener("click", () => ev.undo());
     this.$("expOfficial").addEventListener("click", () => ev.exportLabels("official"));
     this.$("expPng").addEventListener("click", () => ev.exportLabels("png"));
-    this.$("exp3d").addEventListener("click", () => {
+    const b3 = this.$<HTMLButtonElement>("exp3d");
+    b3.addEventListener("click", () => {
       const t = Math.max(0, Math.min(60, Math.round(Number(this.$<HTMLInputElement>("exp3dThick").value) || 0)));
+      if (b3.disabled) return;
       ev.export3d(t, t);
     });
     this.$("aidLetter").innerHTML = [..."ΑΒΓΔΕΖΗΘΙΚΛΜΝΞΟΠΡΣΤΥΦΧΨΩ"].map((l) => `<option>${l}</option>`).join("");
@@ -152,7 +154,8 @@ export class Panel {
     this.$<HTMLInputElement>("radius").disabled = v.mode === "single";
     this.$("fiberVal").textContent = this.$<HTMLInputElement>("fiber").value;
     const d = +this.$<HTMLInputElement>("deep").value;
-    this.$("deepVal").textContent = `${d > 0 ? "+" : ""}${d} (≈ layer ${16 + d})`;
+    const mid = Math.floor((+this.$<HTMLInputElement>("layer").max + 1) / 2);
+    this.$("deepVal").textContent = `${d > 0 ? "+" : ""}${d} (≈ layer ${mid + d})`;
     this.$("aidHVal").textContent = this.state.aids.heightMm.toFixed(1);
   }
 
@@ -263,6 +266,19 @@ export class Panel {
   probeCanvas(): HTMLCanvasElement { return this.$<HTMLCanvasElement>("probeChart"); }
 
   probeMessage(t: string): void { this.$("probeMsg").textContent = t; }
+
+  /** While a 3D export runs the button stays disabled (a double click would start a second one). */
+  export3dRunning(on: boolean): void {
+    const b = this.$<HTMLButtonElement>("exp3d");
+    if (on) { b.dataset.wasDisabled = String(b.disabled); b.disabled = true; }
+    else { b.disabled = b.dataset.wasDisabled === "true"; }
+  }
+
+  clearProbe(): void {
+    const c = this.probeCanvas();
+    c.getContext("2d")?.clearRect(0, 0, c.width, c.height);
+    this.probeMessage("D, then click the image: brightness at that point through every layer.");
+  }
 
   setDeepOffset(offset: number | null): void {
     const on = this.$<HTMLInputElement>("deepOn");

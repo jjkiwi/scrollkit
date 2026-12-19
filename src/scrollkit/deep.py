@@ -85,28 +85,36 @@ class SurfaceMesh:
 
 
 def probe(mesh: "SurfaceMesh", levels, x: float, y: float, offsets, r: int = 2):
-    """Brightness along the surface normal at level-0 pixel (x, y): mean of a (2r+1)^2 voxel patch (in the
-    scroll volume, around the moved point) per offset; None outside the mesh or the volume."""
+    """Brightness along the surface normal at level-0 pixel (x, y). Each value is the mean over the
+    (2r+1)^2 neighbouring surface pixels, all moved by the same offset along their own normal: the
+    patch lies in the sheet, never across it. None where nothing valid is inside the volume."""
     offs = [float(o) for o in offsets]
-    p, n, ok = mesh.at(x, y)
-    if not ok:
+    xi, yi = int(np.floor(x)), int(np.floor(y))
+    pts, nrm = [], []
+    for dy in range(-r, r + 1):
+        for dx in range(-r, r + 1):
+            p, n, ok = mesh.at(xi + dx, yi + dy)
+            if ok:
+                pts.append(p)
+                nrm.append(n)
+    if not pts:
         return offs, [None] * len(offs)
+    P, N = np.array(pts), np.array(nrm)
+    Q = np.round(P[None] + SIGN * np.array(offs)[:, None, None] * N[None]).astype(np.int64)   # (k, m, xyz)
     arr = levels[0]
-    pts = np.round(np.array([p + SIGN * o * n for o in offs])).astype(np.int64)      # (k, xyz)
-    lo = np.maximum(pts.min(0) - r, 0)
-    hi = np.minimum(pts.max(0) + r + 1, np.array(arr.shape)[::-1])
-    if (hi <= lo).any():
+    shape = np.array(arr.shape)[::-1]                                  # (x, y, z) extent
+    inside = ((Q >= 0) & (Q < shape)).all(-1)
+    if not inside.any():
         return offs, [None] * len(offs)
+    lo, hi = Q[inside].min(0), Q[inside].max(0) + 1
     box = np.asarray(arr[lo[2]:hi[2], lo[1]:hi[1], lo[0]:hi[0]])
     if box.dtype == np.uint16:
         box = (box >> 8).astype(np.uint8)
     vals: list[float | None] = []
-    for q in pts:
-        xs = slice(max(q[0] - r - lo[0], 0), max(q[0] + r + 1 - lo[0], 0))
-        ys = slice(max(q[1] - r - lo[1], 0), max(q[1] + r + 1 - lo[1], 0))
-        z = q[2] - lo[2]
-        patch = box[z, ys, xs] if 0 <= z < box.shape[0] else box[:0, :0, :0]
-        v = patch[patch > 0]
+    for k in range(len(offs)):
+        q = Q[k][inside[k]] - lo
+        v = box[q[:, 2], q[:, 1], q[:, 0]] if len(q) else box[:0, 0, 0]
+        v = v[v > 0]
         vals.append(round(float(v.mean()), 2) if v.size else None)
     return offs, vals
 

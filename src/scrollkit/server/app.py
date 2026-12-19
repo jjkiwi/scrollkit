@@ -184,9 +184,12 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
         out = {"x": x, "y": y, "layers": probe_layers(vol, x, y, r), "deep": None,
                "deep_reason": st.deep_reason(scroll, segment, volume)}
         if out["deep_reason"] is None:
-            mesh, levels = st.deep(scroll, segment, volume)
-            offs, vals = probe(mesh, levels, x, y, range(-60, 61, 2), r)
-            out["deep"] = {"offsets": offs, "values": vals}
+            try:     # the layer profile needs nothing 3D: keep it whatever goes wrong with the 3D read
+                mesh, levels = st.deep(scroll, segment, volume)
+                offs, vals = probe(mesh, levels, x, y, range(-60, 61, 2), r)
+                out["deep"] = {"offsets": offs, "values": vals}
+            except Exception as e:  # noqa: BLE001 - remote/zarr/mesh errors all mean "no 3D profile"
+                out["deep_reason"] = f"could not read the 3D scan ({type(e).__name__}: {e})"
         return out
 
     @app.get("/api/textlines/{scroll}/{segment}/{volume}")
@@ -231,18 +234,24 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
     @app.post("/api/labels/{scroll}/{segment}/{volume}/export3d")
     def export3d(scroll: str, segment: str, volume: str, body: Export3dIn):
         """Hand labels projected along the surface normal into the scroll's 3D volume (sparse OME-Zarr)."""
-        import datetime as _dt
-
         from ..catalog import scroll_volume_for
         from ..dicom import scroll_voxel_um
-        from ..project3d import project_labels
+        from ..project3d import busy, export_dir, project_labels
         ls = st.labels(scroll, segment, volume)
         mesh, levels = st.deep(scroll, segment, volume)       # 409 with the reason when there is no mesh/volume
         sv = scroll_volume_for(st.catalog.list_volumes(scroll), volume)
-        out = (Path(settings.labels_dir) / "_exports3d" / scroll / segment / volume
-               / _dt.date.today().strftime("%Y%m%d"))
-        path = project_labels(ls, mesh, tuple(levels[0].shape), out, below=body.below, above=body.above,
-                              voxel_um=scroll_voxel_um(sv.name), extra_attrs={"scroll_volume": sv.name})
+        try:
+            um = scroll_voxel_um(sv.name)
+        except ValueError:
+            um = None
+        try:
+            with busy((scroll, segment, volume)):
+                out = export_dir(Path(settings.labels_dir) / "_exports3d" / scroll / segment / volume,
+                                 body.below, body.above)
+                path = project_labels(ls, mesh, tuple(levels[0].shape), out, below=body.below, above=body.above,
+                                      voxel_um=um, extra_attrs={"scroll_volume": sv.name})
+        except RuntimeError as e:
+            raise Conflict(str(e)) from e
         info = json.loads((path / "labels3d.json").read_text())
         return {"path": str(path / "labels3d.zarr"), "voxels": info["voxels"], "bbox": info["bbox"]}
 

@@ -96,3 +96,18 @@ def test_probe_outside_mesh_is_none():
     m = SurfaceMesh(flat_mesh(hole=True), (800, 1000))
     _, vals = probe(m, [np.ones((200, 800, 1000), np.uint8)], 140, 140, [0, 1])
     assert vals == [None, None]
+
+
+def vertical_mesh(h=40, w=50, x0=100.0, scale=0.05):
+    """A sheet standing in the y-z plane (normal along x), like a scroll wrap seen from the side."""
+    gy, gx = np.mgrid[0:h, 0:w].astype(np.float32)
+    return Tifxyz(x=np.full_like(gx, x0), y=gy / scale, z=gx / scale, meta={"scale": [scale, scale]})
+
+
+def test_probe_patch_lies_in_the_surface_not_across_it():
+    from scrollkit.deep import probe
+    vol = np.full((1000, 800, 200), 50, np.uint8)
+    vol[:, :, 100] = 200                                 # the sheet itself is bright, 1 voxel thick
+    m = SurfaceMesh(vertical_mesh(), (800, 1000))
+    _, vals = probe(m, [vol], 300, 300, [0], r=2)
+    assert vals == [200.0]                               # an x-y square would mix in 4/5 of the dark neighbours
