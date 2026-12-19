@@ -1,7 +1,7 @@
 import type { LabelClass } from "./api";
 import type { Viewer } from "./viewer";
 
-export type Tool = "pan" | LabelClass | "letter" | "line" | "pin";
+export type Tool = "pan" | LabelClass | "letter" | "line" | "pin" | "probe";
 const PREVIEW: Record<LabelClass, string> = {
   ink: "rgba(255,0,60,0.55)", notink: "rgba(0,120,255,0.5)", erase: "rgba(255,255,255,0.35)",
 };

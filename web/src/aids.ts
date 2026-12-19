@@ -59,7 +59,8 @@ export class Aids {
   }
 
   setDoc(doc: Annotations, voxelUm: number | null): void {
-    this.doc = { stamps: doc.stamps ?? [], lines: doc.lines ?? [], pins: doc.pins ?? [] };
+    // keep every other field (auto_notink…): a later save must not silently reset it
+    this.doc = { ...doc, stamps: doc.stamps ?? [], lines: doc.lines ?? [], pins: doc.pins ?? [] };
     this.voxelUm = voxelUm;
     this.draw();
   }

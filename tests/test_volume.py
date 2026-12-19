@@ -124,3 +124,13 @@ def test_diff_outside_segment_is_black(tmp_path, source):
     a = _vol_from(tmp_path, "a.zarr", source)
     t = diff_tile(a, a, 0, 0, 0, 5, layer_stats(a, 5), layer_stats(a, 5))
     assert (t[:128, :128] == 0).all()   # the fixture leaves this corner unwritten
+
+
+def test_probe_layers_means_a_patch_and_skips_zeros(tmp_path):
+    from scrollkit.volume import probe_layers
+    arr = np.zeros((4, 256, 256), np.uint8)
+    for z in range(4):
+        arr[z, 100:110, 100:110] = 10 * (z + 1)
+    arr[2, 100:110, 100:110] = 0          # no data on layer 2 here
+    vol = _vol_from(tmp_path, "p.zarr", arr)
+    assert probe_layers(vol, 104, 104, r=2) == [10.0, 20.0, None, 40.0]

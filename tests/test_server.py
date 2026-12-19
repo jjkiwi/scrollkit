@@ -424,3 +424,12 @@ def test_pin_remembers_deep_offset(client):
     doc["pins"] = [{"id": "a", "x": 1, "y": 2, "layer": 16, "note": "", "offset": -12}]
     assert client.put(url, json=doc).status_code == 200
     assert client.get(url).json()["pins"][0]["offset"] == -12
+
+
+def test_probe_endpoint_layers_and_no_deep_reason(client):
+    r = client.get(f"/api/probe/S/seg/{VOL}?x=330&y=230&r=2")
+    assert r.status_code == 200
+    j = r.json()
+    assert len(j["layers"]) == 33 and j["layers"][5] == 50.0       # the fixture's flat 50 block
+    assert j["deep"] is None and "mesh" in j["deep_reason"]
+    assert client.get(f"/api/probe/S/seg/{VOL}?x=-5&y=0").status_code == 422

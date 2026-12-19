@@ -20,6 +20,7 @@ export interface PanelEvents {
   detectLines(): void;
   shadeBands(on: boolean): void;
   autoNotink(on: boolean): void;
+  probePick(chartX: number): void;
 }
 
 export const PANEL_HTML = `
@@ -31,6 +32,10 @@ export const PANEL_HTML = `
 <label>Offset <span id="deepVal"></span> voxels<input id="deep" type="range" min="-60" max="60" value="0"></label>
 <p id="deepMsg" class="msg"></p>
 <label>r = <span id="radiusVal"></span><input id="radius" type="range" min="1" max="8" value="2"></label>
+<h3>Depth probe</h3>
+<div class="row"><button data-tool="probe" title="D">Probe a point</button></div>
+<canvas id="probeChart" width="220" height="110" title="Yellow: the 33 segment layers · blue: along the normal in the 3D scan · red: current layer. Click to go there." style="width:100%;background:#111;cursor:pointer"></canvas>
+<p id="probeMsg" class="msg">D, then click the image: brightness at that point through every layer.</p>
 <h3>Contrast</h3>
 <label>Low <span id="loVal"></span><input id="lo" type="range" min="0" max="254" value="0"></label>
 <label>High <span id="hiVal"></span><input id="hi" type="range" min="1" max="255" value="255"></label>
@@ -77,7 +82,7 @@ export const PANEL_HTML = `
 <div class="row"><button id="expOfficial">Official (zarr)</button><button id="expPng">PNG</button></div>
 <p id="exportMsg" class="msg"></p>
 <h3>Keys</h3>
-<p class="keys">[ ] layer · F fibre filter · B blink scans · M mirror · 1 ink · 2 not ink · E erase · V pan · G letter · L line · K place pin · Shift+click delete aid · Space+drag pan · Ctrl+Z undo · P prediction</p>`;
+<p class="keys">[ ] layer · F fibre filter · B blink scans · M mirror · 1 ink · 2 not ink · E erase · V pan · D depth probe · G letter · L line · K place pin · Shift+click delete aid · Space+drag pan · Ctrl+Z undo · P prediction</p>`;
 
 export class Panel {
   state: PanelState = {
@@ -99,6 +104,11 @@ export class Panel {
     this.$<HTMLInputElement>("labelsOn").addEventListener("input", (e) => {
       this.state.labelsVisible = (e.target as HTMLInputElement).checked;
       ev.labelsVisible(this.state.labelsVisible);
+    });
+    this.$("probeChart").addEventListener("click", (e) => {
+      const c = this.$<HTMLCanvasElement>("probeChart");
+      const r = c.getBoundingClientRect();
+      ev.probePick(((e.clientX - r.left) / r.width) * c.width);
     });
     root.querySelectorAll<HTMLButtonElement>("[data-tool]").forEach((b) =>
       b.addEventListener("click", () => this.setTool(b.dataset.tool as Tool)),
@@ -240,6 +250,10 @@ export class Panel {
   }
 
   /** Turns the 3D-scan view on at `offset`, or off for null (when it is available at all). */
+  probeCanvas(): HTMLCanvasElement { return this.$<HTMLCanvasElement>("probeChart"); }
+
+  probeMessage(t: string): void { this.$("probeMsg").textContent = t; }
+
   setDeepOffset(offset: number | null): void {
     const on = this.$<HTMLInputElement>("deepOn");
     if (offset !== null && on.disabled) return;

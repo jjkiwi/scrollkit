@@ -35,6 +35,8 @@ export const api = {
       body: JSON.stringify({ cls, radius, points, layer }),
     }).then((r) => json<{ stroke_id: number; bbox: BBox }>(r)),
   undo: (base: string) => fetch(`api/labels/${base}/undo`, { method: "POST" }).then((r) => json<{ bbox: BBox }>(r)),
+  probe: (base: string, x: number, y: number) =>
+    fetch(`api/probe/${base}?x=${x.toFixed(1)}&y=${y.toFixed(1)}&r=2`).then((r) => json<import("./probe").ProbeResult>(r)),
   textlines: (base: string) => fetch(`api/textlines/${base}`).then((r) => json<LineModelJson>(r)),
   annotations: (base: string) => fetch(`api/annotations/${base}`).then((r) => json<Annotations>(r)),
   saveAnnotations: (base: string, doc: Annotations) =>

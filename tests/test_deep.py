@@ -71,3 +71,28 @@ def test_sample_scales_uint16_volumes_to_8_bit():
     vol = [np.full((4, 4, 4), 40000, np.uint16)]
     out = sample(vol, np.array([[[1, 1, 1]]], np.float32), np.ones((1, 1), bool), 0)
     assert out[0, 0] == 40000 >> 8
+
+
+def test_mesh_point_and_normal_at_a_pixel():
+    m = SurfaceMesh(flat_mesh(), (800, 1000))
+    p, n, ok = m.at(340, 120)
+    assert ok and np.allclose(p, [340, 120, 100], atol=1e-3) and np.isclose(abs(n[2]), 1)
+    assert not SurfaceMesh(flat_mesh(hole=True), (800, 1000)).at(140, 140)[2]
+
+
+def test_probe_along_normal_reads_each_offset():
+    from scrollkit.deep import SIGN, probe
+    vol = np.zeros((200, 800, 1000), np.uint8)
+    for k in range(-5, 6):
+        vol[100 + k, 110:130, 330:350] = 100 + k        # brightness encodes the depth
+    m = SurfaceMesh(flat_mesh(), (800, 1000))
+    offs, vals = probe(m, [vol], 340, 120, range(-5, 6), r=1)
+    z_of = {o: 100 + round(SIGN * o * m.at(340, 120)[1][2]) for o in offs}
+    assert vals == [100 + (z_of[o] - 100) for o in offs]
+
+
+def test_probe_outside_mesh_is_none():
+    from scrollkit.deep import probe
+    m = SurfaceMesh(flat_mesh(hole=True), (800, 1000))
+    _, vals = probe(m, [np.ones((200, 800, 1000), np.uint8)], 140, 140, [0, 1])
+    assert vals == [None, None]

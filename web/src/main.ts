@@ -1,5 +1,6 @@
 import { resultStillCurrent } from "./stale";
 import { paintBlockReason, strokeLayer } from "./deepview";
+import { drawProbe, layerAtX, type Geometry, type ProbeResult } from "./probe";
 import "./style.css";
 import { api, HttpError, segBase, type SegmentInfo, type VolumeInfo } from "./api";
 import { Aids } from "./aids";
@@ -42,6 +43,7 @@ const panel = new Panel($("panel"), {
   view: (v) => {
     clearTimeout(viewTimer);
     viewTimer = window.setTimeout(() => { if (vol) viewer.setView(v); writeHash(); }, 120);
+    redrawProbe();
   },
   pred: (p, opacityOnly) => {
     if (opacityOnly) return viewer.setPredictionOpacity(p.opacity);
@@ -59,6 +61,13 @@ const panel = new Panel($("panel"), {
   detectLines: () => detectLines(),
   shadeBands: (on) => { aids.shadeBands = on; aids.draw(); },
   autoNotink: (on) => aids.setAutoNotink(on),
+  probePick: (chartX) => {
+    if (!probeGeom || !lastProbe) return;
+    const l = layerAtX(chartX, probeGeom);
+    const depth = lastProbe.layers.length;
+    if (l >= 0 && l < depth) { panel.setDeepOffset(null); panel.setLayer(l); }
+    else if (lastProbe.deep) panel.setDeepOffset(Math.max(-60, Math.min(60, l - Math.floor(depth / 2))));
+  },
   goToPin: (id) => {
     const p = aids.doc.pins.find((q) => q.id === id);
     if (!p) return;
@@ -183,6 +192,7 @@ window.addEventListener("keydown", (e) => {
   else if (k === "g") panel.setTool("letter");
   else if (k === "l") panel.setTool("line");
   else if (k === "k") panel.setTool("pin");
+  else if (k === "d") panel.setTool("probe");
   else if (k === "f") panel.toggleFiber();
   else if (k === "m") { status(viewer.toggleMirror() ? "Mirrored view (M to undo)" : ""); aids.draw(); }
   else if (k === "b") {
@@ -239,3 +249,38 @@ async function detectLines(addGuides = true): Promise<void> {
     panel.linesMessage("Could not detect lines: " + (e as Error).message);
   }
 }
+
+// ---- depth probe (D) -------------------------------------------------------------------------------
+let lastProbe: ProbeResult | null = null;
+let probeGeom: Geometry | null = null;
+
+function probeCurrent(): number {
+  const v = panel.state.view;
+  return v.deep === null ? v.layer : Math.floor((vol?.depth ?? 33) / 2) + v.deep;
+}
+
+function redrawProbe(): void {
+  if (lastProbe) probeGeom = drawProbe(panel.probeCanvas(), lastProbe, probeCurrent());
+}
+
+$("viewer").addEventListener("pointerdown", async (e) => {
+  if (panel.state.tool !== "probe" || e.button !== 0 || !vol || !viewer.ready()) return;
+  e.stopPropagation();
+  e.preventDefault();
+  const r = $("viewer").getBoundingClientRect();
+  const [x, y] = viewer.toImage(e.clientX - r.left, e.clientY - r.top);
+  const startedFor = base;
+  panel.probeMessage(`Probing x ${Math.round(x)}, y ${Math.round(y)}…`);
+  try {
+    const p = await api.probe(startedFor, x, y);
+    if (!resultStillCurrent(startedFor, base)) return;
+    lastProbe = p;
+    redrawProbe();
+    const known = p.layers.map((v, i) => [v, i] as const).filter(([v]) => v !== null) as [number, number][];
+    const best = known.length ? known.reduce((a, b) => (b[0] > a[0] ? b : a))[1] : null;
+    panel.probeMessage(`x ${Math.round(x)}, y ${Math.round(y)} · brightest layer ${best ?? "–"}`
+      + (p.deep ? " · blue: 3D scan ±60" : ` · 3D: ${p.deep_reason ?? "unavailable"}`) + " · click the chart to go to a depth");
+  } catch (err) {
+    panel.probeMessage("Probe failed: " + (err as Error).message);
+  }
+}, true);

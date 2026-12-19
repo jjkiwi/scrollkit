@@ -38,6 +38,22 @@ class SurfaceMesh:
         self.nok = nb & (ln[..., 0] > 1e-6)
         self.n = np.where(self.nok[..., None], n / np.maximum(ln, 1e-6), 0).astype(np.float32)
 
+    def at(self, x: float, y: float) -> tuple[np.ndarray, np.ndarray, bool]:
+        """Scroll-volume point (x, y, z) and unit normal at one level-0 surface pixel, and whether both are valid."""
+        gy, gx = y * self.sy, x * self.sx
+        gh, gw = self.ok.shape
+        if not (0 <= gy <= gh - 1 and 0 <= gx <= gw - 1 and 0 <= x < self.w and 0 <= y < self.h):
+            return np.zeros(3, np.float32), np.zeros(3, np.float32), False
+        y0, x0 = min(int(gy), gh - 2), min(int(gx), gw - 2)
+        fy, fx = gy - y0, gx - x0
+        cells = (slice(y0, y0 + 2), slice(x0, x0 + 2))
+        if not (self.ok[cells].all() and self.nok[cells].all()):
+            return np.zeros(3, np.float32), np.zeros(3, np.float32), False
+        w = np.array([[(1 - fy) * (1 - fx), (1 - fy) * fx], [fy * (1 - fx), fy * fx]], np.float32)[..., None]
+        p = (self.xyz[cells] * w).sum((0, 1))
+        n = (self.n[cells] * w).sum((0, 1))
+        return p, n / max(float(np.linalg.norm(n)), 1e-6), True
+
     def points(self, level: int, ty: int, tx: int, offset: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
         """Scroll-volume (x, y, z) at level-0 voxels for each pixel of a tile, and which pixels are valid."""
         f = 2**level
@@ -66,6 +82,33 @@ class SurfaceMesh:
             p = p + (SIGN * offset) * n
             valid &= all4(self.nok)
         return p.astype(np.float32), valid
+
+
+def probe(mesh: "SurfaceMesh", levels, x: float, y: float, offsets, r: int = 2):
+    """Brightness along the surface normal at level-0 pixel (x, y): mean of a (2r+1)^2 voxel patch (in the
+    scroll volume, around the moved point) per offset; None outside the mesh or the volume."""
+    offs = [float(o) for o in offsets]
+    p, n, ok = mesh.at(x, y)
+    if not ok:
+        return offs, [None] * len(offs)
+    arr = levels[0]
+    pts = np.round(np.array([p + SIGN * o * n for o in offs])).astype(np.int64)      # (k, xyz)
+    lo = np.maximum(pts.min(0) - r, 0)
+    hi = np.minimum(pts.max(0) + r + 1, np.array(arr.shape)[::-1])
+    if (hi <= lo).any():
+        return offs, [None] * len(offs)
+    box = np.asarray(arr[lo[2]:hi[2], lo[1]:hi[1], lo[0]:hi[0]])
+    if box.dtype == np.uint16:
+        box = (box >> 8).astype(np.uint8)
+    vals: list[float | None] = []
+    for q in pts:
+        xs = slice(max(q[0] - r - lo[0], 0), max(q[0] + r + 1 - lo[0], 0))
+        ys = slice(max(q[1] - r - lo[1], 0), max(q[1] + r + 1 - lo[1], 0))
+        z = q[2] - lo[2]
+        patch = box[z, ys, xs] if 0 <= z < box.shape[0] else box[:0, :0, :0]
+        v = patch[patch > 0]
+        vals.append(round(float(v.mean()), 2) if v.size else None)
+    return offs, vals
 
 
 def sample(levels, xyz: np.ndarray, valid: np.ndarray, level: int) -> np.ndarray:

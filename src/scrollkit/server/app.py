@@ -166,6 +166,23 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
         rgba[keep, 3] = np.maximum(mean[keep], 170)
         return rgba
 
+    @app.get("/api/probe/{scroll}/{segment}/{volume}")
+    def depth_probe(scroll: str, segment: str, volume: str, x: float, y: float, r: int = 2):
+        """Brightness profile at one point: the segment's layers, and along the normal in the 3D scan."""
+        from ..deep import probe
+        from ..volume import probe_layers
+        vol = st.volume(scroll, segment, volume)
+        _, h, w = vol.levels[0]
+        if not (0 <= x < w and 0 <= y < h) or not 0 <= r <= 10:
+            raise ValueError(f"point must be inside the segment (0..{w - 1}, 0..{h - 1}), r in 0..10")
+        out = {"x": x, "y": y, "layers": probe_layers(vol, x, y, r), "deep": None,
+               "deep_reason": st.deep_reason(scroll, segment, volume)}
+        if out["deep_reason"] is None:
+            mesh, levels = st.deep(scroll, segment, volume)
+            offs, vals = probe(mesh, levels, x, y, range(-60, 61, 2), r)
+            out["deep"] = {"offsets": offs, "values": vals}
+        return out
+
     @app.get("/api/textlines/{scroll}/{segment}/{volume}")
     def textlines(scroll: str, segment: str, volume: str):
         return to_json(st.line_state(scroll, segment, volume).model)
