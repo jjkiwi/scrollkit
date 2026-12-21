@@ -163,7 +163,8 @@ async function chooseVolume(name: string, layer?: number, at?: { x: number; y: n
   base = segBase(seg.scroll, seg.segment, vol.name);
   lastProbe = null; probeGeom = null; probeSeq++; panel.clearProbe();   // never show another segment's profile
   panel.setDepth(vol.depth, layer);
-  const preds = seg.predictions;
+  // a run's own map exists once per scan: list only the one for this scan
+  const preds = seg.predictions.filter((p) => !p.name.startsWith("mine-") || p.volume_hint === vol!.name);
   const preferred = preds.find((p) => p.volume_hint === vol!.name)?.name ?? null;
   const virtual = seg.virtual_predictions ?? [];
   panel.setPredictions(preds, virtual.includes("@agree") ? "@agree" : preferred, virtual);

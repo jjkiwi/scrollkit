@@ -123,3 +123,28 @@ def test_no_labels_fails_clearly(tmp_path, opts):
     LabelMirror(tmp_path / "nolabels", drive).sync_once()
     with pytest.raises(ValueError, match="no labels"):
         R.train_round(drive, **opts)
+
+
+def test_viewed_only_scan_is_dropped_before_any_download(drive, opts, tmp_path):
+    other = ("S", "seg2", "7.91um-53keV-volume-20241024131838")
+    labels = tmp_path / "labels"
+    LabelStore(labels, *other, (H, W))                    # opened in the viewer, never painted
+    LabelMirror(labels, drive).sync_once()
+    asked = []
+    vol = _volume()
+
+    def volumes(key):
+        asked.append(key)
+        return vol
+
+    rid = R.train_round(drive, **{**opts, "_volumes": volumes})
+    meta = json.loads((runs_dir(drive) / rid / "run.json").read_text())
+    assert other not in asked and KEY in asked
+    assert meta["dropped"] == {"/".join(other): "no labels painted"}
+    assert meta["files"]["/".join(KEY) + "/prediction.tif"] > 0
+
+
+def test_no_training_patches_fails_instead_of_shipping_the_base(drive, opts):
+    blank = np.zeros((33, H, W), np.uint8)                # no papyrus anywhere: every patch is invalid
+    with pytest.raises(ValueError, match="no training patches"):
+        R.train_round(drive, **{**opts, "_volumes": lambda key: blank})

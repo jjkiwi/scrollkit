@@ -44,6 +44,8 @@ def list_runs(drive: Path) -> list[RunInfo]:
         meta = _read_json(d / "run.json")
         if not isinstance(meta, dict) or meta.get("status") != "done":
             continue
+        if not _files_synced(d, meta.get("files")):
+            continue   # Drive delivered run.json before the maps: list the run once everything is here
         held = _read_json(d / "heldout.json")
         held = held if isinstance(held, dict) else None
         out.append(RunInfo(id=d.name, created=str(meta.get("created", "")), status="done",
@@ -51,6 +53,16 @@ def list_runs(drive: Path) -> list[RunInfo]:
                            base_heldout=(held or {}).get("base"), val=meta.get("val"),
                            labels_used=meta.get("labels_used") or {}))
     return out
+
+
+def _files_synced(d: Path, files) -> bool:
+    if not isinstance(files, dict):
+        return True   # older run folders carry no file list
+    for rel, size in files.items():
+        p = d / rel
+        if not (_safe(*rel.split("/")) and p.is_file() and p.stat().st_size == size):
+            return False
+    return True
 
 
 def _seg_dir(drive: Path, run_id: str, scroll: str, segment: str, volume: str) -> Path | None:

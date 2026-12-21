@@ -109,3 +109,58 @@ def test_file_changing_during_read_is_left_for_next_sync(tmp_path, monkeypatch):
     m.sync_once()
     man = json.loads(manifest_path(drive).read_text())
     assert [k for k in man["chunks"] if "/c/" in k]
+
+
+def test_mirror_reads_meta_once_and_never_copies_the_live_file(tmp_path, monkeypatch):
+    """Windows: a second handle on meta.json while a stroke replaces it makes the stroke fail."""
+    import scrollkit.mirror as M
+
+    labels, drive = tmp_path / "labels", tmp_path / "drive"
+    _store(labels).apply_stroke("ink", [(100, 100)], 8)
+    monkeypatch.setattr(M.shutil, "copyfile", lambda *a, **k: (_ for _ in ()).throw(AssertionError("copyfile")))
+    res = LabelMirror(labels, drive).sync_once()
+    assert res.error is None
+    assert json.loads((labels_mirror_dir(drive) / "S/seg/vol/meta.json").read_text())
+
+
+def test_save_meta_retries_when_windows_holds_the_file(tmp_path, monkeypatch):
+    import pathlib
+
+    st = _store(tmp_path / "labels")
+    real = pathlib.Path.replace
+    fails = {"n": 2}
+
+    def flaky(self, target):
+        if fails["n"] and self.name == "meta.tmp":         # only the label meta replace, not zarr's own
+            fails["n"] -= 1
+            raise PermissionError(5, "Access is denied")
+        return real(self, target)
+
+    monkeypatch.setattr(pathlib.Path, "replace", flaky)
+    st.apply_stroke("ink", [(100, 100)], 8)                # must not raise
+    assert fails["n"] == 0
+
+
+def test_mirror_skips_temp_files_and_vanished_files(tmp_path, monkeypatch):
+    import pathlib
+
+    labels, drive = tmp_path / "labels", tmp_path / "drive"
+    st = _store(labels)
+    st.apply_stroke("ink", [(100, 100)], 8)
+    st.apply_stroke("notink", [(1100, 1100)], 8)
+    z = labels / "S/seg/vol/labels.zarr"
+    (z / "ink" / "c" / "0" / "0.1234abcd.partial").write_bytes(b"half")
+    gone = next(p for p in (z / "notink").rglob("*") if p.is_file() and "c" in p.parts)
+    real = pathlib.Path.read_bytes
+
+    def vanish(self):
+        if self == gone:
+            raise FileNotFoundError(2, "renamed by zarr", str(self))
+        return real(self)
+
+    monkeypatch.setattr(pathlib.Path, "read_bytes", vanish)
+    res = LabelMirror(labels, drive).sync_once()
+    assert res.error is None
+    man = json.loads(manifest_path(drive).read_text())
+    assert not any(k.endswith(".partial") for k in man["chunks"])
+    assert any("/ink/c/" in k for k in man["chunks"])

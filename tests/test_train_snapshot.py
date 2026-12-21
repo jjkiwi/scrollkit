@@ -59,3 +59,13 @@ def test_snapshot_waits_for_lagging_chunk(tmp_path):
 def test_snapshot_without_manifest_fails_clearly(tmp_path):
     with pytest.raises(FileNotFoundError, match="labels-manifest.json"):
         snapshot_labels(tmp_path, tmp_path / "snap")
+
+
+def test_store_missing_zarr_metadata_is_dropped_not_crashed(tmp_path):
+    drive = _mirrored(tmp_path)
+    meta = labels_mirror_dir(drive) / "S/seg/vol/labels.zarr/ink/zarr.json"
+    meta.unlink()                                          # Drive has not uploaded it yet
+    snap = snapshot_labels(drive, tmp_path / "snap", wait_s=0.1, poll_s=0.05)
+    assert snap.stores == []
+    assert "S/seg/vol/labels.zarr/ink/zarr.json" in snap.skipped
+    assert snap.dropped == {"S/seg/vol": "zarr metadata not synced yet"}

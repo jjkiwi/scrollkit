@@ -27,7 +27,7 @@ from ..deep import sample as deep_sample
 from ..textlines import match_level
 from ..volume import TILE, apply_window, diff_tile, render_tile
 from ..volume import project as vol_project
-from .state import AppState, Conflict, NotFound, NotReady
+from .state import AppState, Conflict, NotFound, NotReady, published_only
 
 STATIC = Path(__file__).resolve().parent.parent / "static"
 PLACEHOLDER = "<!doctype html><html><body><h1>scrollkit</h1><p>Frontend not built.</p></body></html>"
@@ -114,7 +114,7 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
         out = asdict(info)
         for p in out["predictions"]:
             p.pop("local", None)
-        n = len(info.predictions)
+        n = len(published_only(info.predictions))   # combined views use the organizers' maps only
         out["virtual_predictions"] = (["@agree", "@dispute"] if n >= 2 else []) + (["@lines"] if n else [])
         for v in out["volumes"]:
             vol = st.volume(scroll, segment, v["name"])

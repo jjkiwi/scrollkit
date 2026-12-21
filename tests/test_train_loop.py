@@ -77,3 +77,26 @@ def test_fine_tune_one_class_runs_and_flags():
     idx = PatchIndex.build(ink, np.zeros_like(ink), np.ones_like(ink))
     rep = fine_tune(build_model(tiny=True), reader, idx, budget_s=60, lr=1e-3, epochs=1, batch=8, device="cpu")
     assert rep.one_class and rep.epochs_done == 1
+
+
+def test_load_base_survives_unimportable_classes_in_checkpoint(tmp_path):
+    """Real Lightning checkpoints also pickle callbacks/hyper-parameters whose classes may not import."""
+    import sys
+    import types
+
+    mod = types.ModuleType("lightning_only_here")
+
+    class Callback:
+        pass
+
+    Callback.__module__, Callback.__qualname__ = "lightning_only_here", "Callback"
+    mod.Callback = Callback
+    sys.modules["lightning_only_here"] = mod
+    m = build_model(tiny=True)
+    path = tmp_path / "x.ckpt"
+    torch.save({"state_dict": {f"backbone.{k}": v for k, v in m.backbone.state_dict().items()},
+                "callbacks": {"cb": Callback()}}, path)
+    del sys.modules["lightning_only_here"]
+    m2 = load_base(path, tiny=True)
+    k = next(iter(m.backbone.state_dict()))
+    assert torch.equal(m.backbone.state_dict()[k], m2.backbone.state_dict()[k])

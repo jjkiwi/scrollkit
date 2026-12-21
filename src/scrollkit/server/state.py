@@ -66,6 +66,17 @@ class LineState:
 LINES_VERSION = 2   # bump when find_lines changes, so line models cached on disk are rebuilt
 
 
+def pick_prediction(preds, name: str, volume: str):
+    """The map called `name`; a run's own map (mine-*) exists once per scan, so prefer the one for `volume`."""
+    named = [p for p in preds if p.name == name]
+    return next((p for p in named if p.volume_hint == volume), named[0] if named else None)
+
+
+def published_only(preds):
+    """The organizers' maps: consensus, text lines and auto not-ink never mix in the user's own runs."""
+    return [p for p in preds if not p.name.startswith("mine-")]
+
+
 def line_cache_path(cache_dir, scroll: str, segment: str, volume: str, prediction_names) -> Path:
     """On-disk line model, keyed by the algorithm version and the set of predictions it was computed from."""
     import hashlib
@@ -163,7 +174,7 @@ class AppState:
     def prediction(self, scroll: str, segment: str, volume: str, pred: str) -> PredictionOverlay:
         def make():
             info = self.segment(scroll, segment)
-            p = next((p for p in info.predictions if p.name == pred), None)
+            p = pick_prediction(info.predictions, pred, volume)
             if p is None:
                 raise NotFound(f"prediction {pred} not found in {scroll}/{segment}")
             shape = self.volume(scroll, segment, volume).levels[0][1:]
@@ -172,12 +183,12 @@ class AppState:
         return self._preds.get_or_create((scroll, segment, volume, pred), make)
 
     def all_predictions(self, scroll: str, segment: str, volume: str) -> list[PredictionOverlay]:
-        info = self.segment(scroll, segment)
-        if not info.predictions:
+        preds = published_only(self.segment(scroll, segment).predictions)
+        if not preds:
             raise Conflict(f"segment {scroll}/{segment} has no ink predictions")
         with self._preds.lock:   # combined overlays touch every prediction on every tile: keep them all open
-            self._preds.n = max(self._preds.n, len(info.predictions) + MAX_OPEN)
-        return [self.prediction(scroll, segment, volume, p.name) for p in info.predictions]
+            self._preds.n = max(self._preds.n, len(preds) + MAX_OPEN)
+        return [self.prediction(scroll, segment, volume, p.name) for p in preds]
 
     def deep_reason(self, scroll: str, segment: str, volume: str) -> str | None:
         """Why the deep view is unavailable for this volume, or None if it is available."""
@@ -321,7 +332,7 @@ class AppState:
         valid = vol.read(level, slice(mid, mid + 1), slice(0, h), slice(0, w))[0] > 0
         scale = 2**level
         path = line_cache_path(self.settings.cache_dir, scroll, segment, volume,
-                               [p.name for p in self.segment(scroll, segment).predictions])
+                               [p.name for p in published_only(self.segment(scroll, segment).predictions)])
         if path.exists():
             model = from_json(json.loads(path.read_text()))
         else:

@@ -1,6 +1,8 @@
 """The organizers' ink TimeSformer, as a plain torch module (no Lightning needed at run time)."""
 from __future__ import annotations
 
+import pickle
+import types
 from pathlib import Path
 
 import torch
@@ -36,9 +38,31 @@ def build_model(tiny: bool = False) -> InkTimeSformer:
     return InkTimeSformer(TINY if tiny else FULL)
 
 
+class _Stub:
+    """Stands in for a class a checkpoint names but this environment cannot import (callbacks, loggers)."""
+
+    def __init__(self, *a, **k):
+        pass
+
+    def __setstate__(self, state):
+        pass
+
+
+class _LenientUnpickler(pickle.Unpickler):
+    def find_class(self, module, name):
+        try:
+            return super().find_class(module, name)
+        except (ImportError, AttributeError):
+            return type(name, (_Stub,), {"__module__": module})
+
+
+_lenient_pickle = types.SimpleNamespace(Unpickler=_LenientUnpickler, load=pickle.load, loads=pickle.loads,
+                                        __name__="scrollkit_lenient_pickle")
+
+
 def load_base(path: Path, tiny: bool = False) -> InkTimeSformer:
     """Load the backbone weights of a Lightning checkpoint (keys `backbone.*`)."""
-    ckpt = torch.load(str(path), map_location="cpu", weights_only=False)
+    ckpt = torch.load(str(path), map_location="cpu", weights_only=False, pickle_module=_lenient_pickle)
     sd = ckpt.get("state_dict", ckpt) if isinstance(ckpt, dict) else {}
     back = {k[len("backbone."):]: v for k, v in sd.items() if k.startswith("backbone.")}
     if not back:

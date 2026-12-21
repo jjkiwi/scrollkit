@@ -5,6 +5,7 @@ import datetime as _dt
 import itertools
 import json
 import threading
+import time
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -158,7 +159,14 @@ class LabelStore:
     def _save_meta(self) -> None:
         tmp = self._meta_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.meta, indent=1))
-        tmp.replace(self._meta_path)
+        for attempt in range(20):   # Windows refuses the replace while another process (Drive mirror) reads the file
+            try:
+                tmp.replace(self._meta_path)
+                return
+            except PermissionError:
+                if attempt == 19:
+                    raise
+                time.sleep(0.05)
 
 
 def _brush_mask(pts: np.ndarray, r: float, y0: int, x0: int, y1: int, x1: int) -> np.ndarray:

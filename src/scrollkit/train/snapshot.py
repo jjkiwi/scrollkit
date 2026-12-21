@@ -19,6 +19,7 @@ class Snapshot:
     stores: list[tuple[str, str, str]]
     manifest_sha: str
     skipped: list[str] = field(default_factory=list)
+    dropped: dict[str, str] = field(default_factory=dict)   # store key -> why it was left out
 
 
 def snapshot_labels(drive: Path, dest: Path, wait_s: float = 120, poll_s: float = 5) -> Snapshot:
@@ -46,12 +47,17 @@ def snapshot_labels(drive: Path, dest: Path, wait_s: float = 120, poll_s: float 
         if not pending or time.monotonic() >= deadline:
             break
         time.sleep(poll_s)
-    stores = []
+    stores, dropped = [], {}
+    missing_meta = {rel.split("/labels.zarr/")[0] for rel in pending
+                    if rel.rsplit("/", 1)[-1] in ("zarr.json", ".zarray", ".zgroup", ".zattrs")}
     for key, meta in sorted(man.get("meta", {}).items()):
         parts = tuple(key.split("/"))
         d = dest.joinpath(*parts)
+        if key in missing_meta:   # without its zarr metadata the store cannot be opened at all
+            dropped[key] = "zarr metadata not synced yet"
+            continue
         if not (d / "labels.zarr").is_dir():
             continue
         (d / "meta.json").write_text(json.dumps(meta), encoding="utf-8")
         stores.append(parts)
-    return Snapshot(stores, hashlib.sha256(raw).hexdigest(), sorted(pending))
+    return Snapshot(stores, hashlib.sha256(raw).hexdigest(), sorted(pending), dropped)

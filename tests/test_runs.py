@@ -54,3 +54,21 @@ def test_run_uncertain(tmp_path):
     make_run(tmp_path, "0001-20270104-1530", uncertain=pts)
     assert run_uncertain(tmp_path, "0001-20270104-1530", *KEY) == pts
     assert run_uncertain(tmp_path, "0001-20270104-1530", "S", "seg", "other") == []
+
+
+def test_done_run_hidden_until_its_files_have_synced(tmp_path):
+    import json as _json
+
+    from scrollkit.drive import runs_dir
+    from scrollkit.runs import list_runs
+
+    d = runs_dir(tmp_path) / "0001-20270104-1530"
+    (d / "S" / "seg" / "v").mkdir(parents=True)
+    (d / "run.json").write_text(_json.dumps({"id": d.name, "status": "done",
+                                             "files": {"S/seg/v/prediction.tif": 5, "heldout.json": 2}}))
+    assert list_runs(tmp_path) == []                      # Drive delivered run.json first
+    (d / "S/seg/v/prediction.tif").write_bytes(b"12")
+    (d / "heldout.json").write_text("{}")
+    assert list_runs(tmp_path) == []                      # prediction still partial
+    (d / "S/seg/v/prediction.tif").write_bytes(b"12345")
+    assert [r.id for r in list_runs(tmp_path)] == [d.name]

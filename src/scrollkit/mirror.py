@@ -47,6 +47,11 @@ def _atomic_write(dst: Path, write) -> None:
             tmp.unlink()
 
 
+
+def _is_temp(name: str) -> bool:
+    """zarr's in-flight '<chunk>.<uuid>.partial' and our own '.tmp' files are never mirrored."""
+    return name.endswith((".partial", ".tmp")) or ".tmp-" in name
+
 class LabelMirror:
     def __init__(self, labels_dir: Path, drive_dir: Path):
         self.labels_dir = Path(labels_dir)
@@ -75,19 +80,28 @@ class LabelMirror:
                 chunks: dict[str, str] = {}
                 metas: dict[str, dict] = {}
                 for rel_store, d in self._stores():
-                    metas[rel_store] = json.loads((d / "meta.json").read_text())
+                    try:   # one short read: a second open handle would make a stroke's meta replace fail on Windows
+                        meta_bytes = (d / "meta.json").read_bytes()
+                    except FileNotFoundError:
+                        continue
+                    metas[rel_store] = json.loads(meta_bytes)
                     for f in sorted((d / "labels.zarr").rglob("*")):
-                        if not f.is_file():
+                        if _is_temp(f.name):
                             continue
-                        rel = f"{rel_store}/{f.relative_to(d).as_posix()}"
-                        stt = f.stat()
-                        known = self._index.get(rel)
-                        if known and known[:2] == (stt.st_size, stt.st_mtime_ns) and (dst_root / rel).exists():
-                            chunks[rel] = known[2]
-                            unchanged += 1
-                            continue
-                        data = f.read_bytes()
-                        after = f.stat()
+                        try:
+                            if not f.is_file():
+                                continue
+                            stt = f.stat()
+                            rel = f"{rel_store}/{f.relative_to(d).as_posix()}"
+                            known = self._index.get(rel)
+                            if known and known[:2] == (stt.st_size, stt.st_mtime_ns) and (dst_root / rel).exists():
+                                chunks[rel] = known[2]
+                                unchanged += 1
+                                continue
+                            data = f.read_bytes()
+                            after = f.stat()
+                        except FileNotFoundError:
+                            continue   # renamed or removed by zarr mid-pass: next pass sees the final file
                         if (after.st_size, after.st_mtime_ns) != (stt.st_size, stt.st_mtime_ns):
                             continue   # a stroke is writing this chunk right now: take it on the next pass
                         sha = hashlib.sha256(data).hexdigest()
@@ -100,7 +114,7 @@ class LabelMirror:
                         self._index[rel] = (stt.st_size, stt.st_mtime_ns, sha)
                         chunks[rel] = sha
                     meta_dst = dst_root / rel_store / "meta.json"
-                    _atomic_write(meta_dst, lambda t, src=d / "meta.json": shutil.copyfile(src, t))
+                    _atomic_write(meta_dst, lambda t, b=meta_bytes: t.write_bytes(b))
                 manifest = {"version": 1, "written": datetime.now(timezone.utc).isoformat(timespec="seconds"),
                             "chunks": chunks, "meta": metas}
                 _atomic_write(manifest_path(self.drive_dir),

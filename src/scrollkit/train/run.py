@@ -121,11 +121,21 @@ def _stage_snapshot(drive, rid, segments):
     snap_dir = runs_dir(drive) / rid / "labels-snapshot"
     shutil.rmtree(snap_dir, ignore_errors=True)
     snap = snapshot_labels(drive, snap_dir)
-    stores = [k for k in snap.stores if segments is None or k in segments]
+    dropped = dict(snap.dropped)
+    stores = []
+    for k in snap.stores:
+        if segments is not None and k not in segments:
+            continue
+        z = snap_dir.joinpath(*k) / "labels.zarr"
+        if not any(p.is_file() for name in ("ink", "notink") for p in (z / name / "c").rglob("*")):
+            dropped["/".join(k)] = "no labels painted"   # a scan only opened in the viewer: never downloaded
+            continue
+        stores.append(k)
     if not stores:
         raise ValueError("no labels to train on: paint ink / not-ink in scrollkit with --drive-dir set, "
                          "wait for 'labels synced', then run again")
-    return {"stores": [list(k) for k in stores], "manifest_sha": snap.manifest_sha, "skipped_chunks": snap.skipped}
+    return {"stores": [list(k) for k in stores], "manifest_sha": snap.manifest_sha, "skipped_chunks": snap.skipped,
+            "dropped": dropped}
 
 
 def _labels(drive, rid, key, shape):
@@ -157,6 +167,9 @@ def _stage_train(drive, rid, meta, volumes, interline, model_fn, device, budget_
         readers.append(reader)
     index = PatchIndex(np.concatenate([i.train for i in idxs]), np.concatenate([i.val for i in idxs]),
                        {c: sum(i.classes[c] for i in idxs) for c in ("ink", "notink")})
+    if len(index.train) == 0:
+        raise ValueError("no training patches: the labels lie outside the papyrus or are too thin "
+                         "(a 16 px cell must be at least half covered); paint wider strokes on the surface")
 
     def reader(y, x, shift=0):
         return readers[y // OFFSET](y % OFFSET, x, shift)
@@ -251,6 +264,9 @@ def _run(drive: Path, rid: str, segments, device, _tiny, _base_ckpt, _volumes, _
     if "heldout" not in done:
         _stage_heldout(drive, rid, meta, model, base_fn, device, _heldout_data, work)
         mark("heldout")
+    root = runs_dir(drive) / rid
+    meta["files"] = {p.relative_to(root).as_posix(): p.stat().st_size for p in
+                     [root / "heldout.json", *root.rglob("prediction.tif"), *root.rglob("uncertain.json")]}
     meta["status"] = "done"
     meta["finished"] = datetime.now().isoformat(timespec="seconds")
     _write(drive, rid, meta)

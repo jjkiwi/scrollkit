@@ -524,3 +524,20 @@ def test_runs_endpoint_lists_scores_and_uncertain(tmp_path, v2_volume_store):
     assert r["id"] == "0001-20270104-1530" and r["has_prediction"] is True
     assert r["heldout"]["f05"] == 0.45 and r["base_heldout"]["f05"] == 0.4 and r["val"]["f1"] == 0.6
     assert r["uncertain"][0]["x"] == 30
+
+
+def test_mine_map_resolves_per_volume_and_stays_out_of_consensus():
+    from pathlib import Path as _P
+
+    from scrollkit.catalog import PredictionInfo
+    from scrollkit.server.state import pick_prediction, published_only
+
+    a = PredictionInfo("mine-0001", "a.tif", "volA", local=_P("a.tif"))
+    b = PredictionInfo("mine-0001", "b.tif", "volB", local=_P("b.tif"))
+    pub = PredictionInfo("x-july.tif", "s3/x.tif", "volA")
+    preds = [pub, a, b]
+    assert pick_prediction(preds, "mine-0001", "volB") is b
+    assert pick_prediction(preds, "mine-0001", "volA") is a
+    assert pick_prediction(preds, "x-july.tif", "volB") is pub      # published maps keep resolving by name
+    assert pick_prediction(preds, "nope", "volA") is None
+    assert published_only(preds) == [pub]
