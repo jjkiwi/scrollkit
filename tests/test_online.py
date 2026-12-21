@@ -231,3 +231,32 @@ def test_online_base_checkpoint_matches_model():
     shapes = {k[len("backbone."):]: v for k, v in ckpt["state_dict"].items() if k.startswith("backbone.")}
     want = {k: tuple(v.shape) for k, v in build_model().backbone.state_dict().items()}
     assert shapes == want
+
+
+@pytest.mark.online
+def test_online_heldout_segment_resamples():
+    """The pinned PHerc1667 segment exists, its nearest level is ~9.6 um, 109 layers resample to 33,
+    and the resampled supervised box at that level stays under the 2 GB cap (estimated from level 4)."""
+    import zarr
+    from zarr.storage import FsspecStore
+
+    import numpy as np
+
+    from scrollkit.train.heldout import HELDOUT, MAX_BYTES, OUT_LAYERS, TARGET_UM, pick_level, resample_depth
+
+    def grp(path):
+        return zarr.open_group(FsspecStore.from_url(f"s3://vesuvius-challenge-open-data/{path}",
+                                                    storage_options={"anon": True}, read_only=True), mode="r")
+
+    vol = grp(HELDOUT["volume"])
+    scales = [d["coordinateTransformations"][0]["scale"][-1] for d in vol.attrs["multiscales"][0]["datasets"]]
+    lvl = pick_level(scales)
+    assert abs(scales[lvl] - TARGET_UM) < 2
+    depth = vol[str(lvl)].shape[0]
+    assert resample_depth(np.zeros((depth, 1, 1), np.uint8), HELDOUT["voxel_um"], TARGET_UM).shape[0] == OUT_LAYERS
+    sup4 = np.asarray(grp(HELDOUT["labels"] + "/supervision.zarr")["4"][:])
+    ys, xs = np.nonzero(sup4)
+    f = 2 ** (4 - lvl)
+    box = (ys.max() - ys.min() + 1) * f * (xs.max() - xs.min() + 1) * f
+    assert 0 < box * OUT_LAYERS <= MAX_BYTES
+    assert grp(HELDOUT["labels"] + "/inklabels.zarr")[str(lvl)].shape == vol[str(lvl)].shape[1:]
