@@ -192,3 +192,42 @@ def test_online_labels_project_onto_the_scroll_volume(settings, tmp_path):
     p, _, ok = mesh.at(5650, 5800)
     bb = info["bbox"]
     assert ok and all(bb[a][0] - 2 <= v <= bb[a][1] + 2 for a, v in zip("xyz", p))
+
+
+@pytest.mark.online
+def test_online_base_checkpoint_matches_model():
+    """Reads only the pickle index of the 456 MB checkpoint (HTTP range requests) and checks every
+    backbone tensor name and shape against our full-size model."""
+    torch = pytest.importorskip("torch")
+    pytest.importorskip("timesformer_pytorch")
+    import collections
+    import pickle
+    import zipfile
+
+    import fsspec
+
+    from scrollkit.train.model import BASES, build_model
+
+    repo, fname = BASES["july_retreat"]
+    url = f"https://huggingface.co/{repo}/resolve/main/{fname}"
+
+    class Shapes(pickle.Unpickler):
+        def find_class(self, mod, name):
+            if name == "_rebuild_tensor_v2":
+                return lambda storage, offset, size, *a, **k: tuple(size)
+            if mod == "collections" and name == "OrderedDict":
+                return collections.OrderedDict
+            if mod == "torch" and name.endswith("Storage"):
+                return name
+            return type(name, (), {"__init__": lambda self, *a, **k: None, "__setstate__": lambda self, st: None,
+                                   "__setitem__": lambda self, k, v: None})
+
+        def persistent_load(self, pid):
+            return None
+
+    with fsspec.open(url, "rb", block_size=1 << 16) as f, zipfile.ZipFile(f) as z:
+        pkl = next(n for n in z.namelist() if n.endswith("data.pkl"))
+        ckpt = Shapes(z.open(pkl)).load()
+    shapes = {k[len("backbone."):]: v for k, v in ckpt["state_dict"].items() if k.startswith("backbone.")}
+    want = {k: tuple(v.shape) for k, v in build_model().backbone.state_dict().items()}
+    assert shapes == want
