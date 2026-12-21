@@ -20,6 +20,7 @@ from ..cache import get_cache
 from ..config import Settings
 from ..imaging import encode_png_rgba, encode_webp
 from ..predictions import INK_RGB, colorize
+from ..runs import run_prediction, run_uncertain
 from ..textlines import to_json
 from .. import fibers as fb
 from ..deep import sample as deep_sample
@@ -64,6 +65,21 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
     app = FastAPI(title="scrollkit", lifespan=lifespan)
     app.state.scrollkit = st
 
+    @app.get("/api/runs/{scroll}/{segment}/{volume}")
+    def runs(scroll: str, segment: str, volume: str):
+        drive = settings.drive_dir
+        if not drive:
+            return {"runs": []}
+        out = []
+        for r in st.runs():
+            held = r.heldout or {}
+            out.append({"id": r.id, "created": r.created, "labels_used": r.labels_used, "val": r.val,
+                        "settings": r.settings, "heldout": held.get("run"), "base_heldout": r.base_heldout,
+                        "heldout_segment": held.get("segment"),
+                        "has_prediction": run_prediction(drive, r.id, scroll, segment, volume) is not None,
+                        "uncertain": run_uncertain(drive, r.id, scroll, segment, volume)})
+        return {"runs": out}
+
     @app.get("/api/drive/status")
     def drive_status():
         return st.mirror.status() if st.mirror else {"enabled": False}
@@ -96,6 +112,8 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
     def segment(scroll: str, segment: str):
         info = st.segment(scroll, segment)
         out = asdict(info)
+        for p in out["predictions"]:
+            p.pop("local", None)
         n = len(info.predictions)
         out["virtual_predictions"] = (["@agree", "@dispute"] if n >= 2 else []) + (["@lines"] if n else [])
         for v in out["volumes"]:

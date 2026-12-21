@@ -5,6 +5,7 @@ import io
 import json
 import threading
 import time
+from pathlib import Path
 from dataclasses import dataclass, field
 
 import numpy as np
@@ -27,6 +28,7 @@ class PredictionInfo:
     name: str
     path: str
     volume_hint: str | None
+    local: Path | None = None   # a run's prediction.tif on the Drive folder (no S3 download)
 
 
 @dataclass

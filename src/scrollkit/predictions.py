@@ -1,6 +1,7 @@
 """Overlay published ink-detection predictions (2D TIFFs) on a surface volume."""
 from __future__ import annotations
 
+import hashlib
 import shutil
 import threading
 import time
@@ -79,8 +80,14 @@ class PredictionOverlay:
     def __init__(self, fs, settings: Settings, pred: PredictionInfo, target_shape: tuple[int, int]):
         self._fs, self._settings, self._pred = fs, settings, pred
         self.target_shape = (int(target_shape[0]), int(target_shape[1]))
-        self.key = f"pred/{pred.name}"
-        self.dir = Path(settings.cache_dir) / "predictions" / f"{pred.name}.zarr"
+        if pred.local:   # run maps share names across segments/volumes: key the cache by the file itself
+            st = Path(pred.local).stat()
+            tag = hashlib.sha1(f"{Path(pred.local).resolve()}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:16]
+            self.key = f"pred/local-{tag}"
+            self.dir = Path(settings.cache_dir) / "predictions" / f"local-{tag}.zarr"
+        else:
+            self.key = f"pred/{pred.name}"
+            self.dir = Path(settings.cache_dir) / "predictions" / f"{pred.name}.zarr"
         self._levels: list = []
         self._last_touch = 0.0
 
@@ -99,15 +106,26 @@ class PredictionOverlay:
                 return
             shutil.rmtree(self.dir, ignore_errors=True)
             self.dir.parent.mkdir(parents=True, exist_ok=True)
-            remote = f"{self._settings.bucket}/{self._pred.path}"
-            if self._fs.size(remote) > cache.limit_bytes:
-                raise ValueError(f"prediction {self._pred.name} is larger than the cache limit")
-            tif = self.dir.parent / f"{self._pred.name}.download"
-            try:
-                self._fs.get(remote, str(tif))
-                _convert(tif, self.dir)
-            finally:
-                tif.unlink(missing_ok=True)
+            if self._pred.local:
+                local = Path(self._pred.local)
+                if local.stat().st_size > cache.limit_bytes:
+                    raise ValueError(f"prediction {self._pred.name} is larger than the cache limit")
+                tif = self.dir.parent / f"{self.dir.stem}.download"
+                try:
+                    shutil.copyfile(local, tif)   # one read through Drive, then convert from local disk
+                    _convert(tif, self.dir)
+                finally:
+                    tif.unlink(missing_ok=True)
+            else:
+                remote = f"{self._settings.bucket}/{self._pred.path}"
+                if self._fs.size(remote) > cache.limit_bytes:
+                    raise ValueError(f"prediction {self._pred.name} is larger than the cache limit")
+                tif = self.dir.parent / f"{self._pred.name}.download"
+                try:
+                    self._fs.get(remote, str(tif))
+                    _convert(tif, self.dir)
+                finally:
+                    tif.unlink(missing_ok=True)
             size = _dir_size(self.dir)
             if not cache.register_external(self.key, self.dir, size):
                 shutil.rmtree(self.dir, ignore_errors=True)

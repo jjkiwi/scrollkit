@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import threading
+import time
 from collections import OrderedDict
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -11,16 +12,18 @@ from typing import Callable
 import numpy as np
 
 from ..cache import open_remote_store
-from ..catalog import Catalog, SegmentInfo
+from ..catalog import Catalog, PredictionInfo, SegmentInfo
 from ..config import Settings
 from ..labels import LabelStore
 from ..mirror import LabelMirror
+from ..runs import RunInfo, list_runs, run_prediction
 from ..predictions import PredictionOverlay
 from .. import consensus as cs
 from ..textlines import LineModel, background_threshold, band_masks, find_lines, from_json, to_json
 from ..volume import TILE, SurfaceVolume
 
 MAX_OPEN = 8
+RUNS_TTL_S = 60
 LINE_LEVEL = 3   # pyramid level the text-line model is computed on (1/8)
 
 
@@ -121,12 +124,31 @@ class AppState:
         self._gains: dict = {}
         self._stats: dict = {}
         self._deep = _LRU(2)
+        self._runs: list[RunInfo] | None = None
+        self._runs_at = 0.0
+        self._runs_lock = threading.Lock()
 
     def segment(self, scroll: str, segment: str) -> SegmentInfo:
         info = self.catalog.describe(scroll, segment)
         if not info.volumes:
             raise NotFound(f"segment {scroll}/{segment} has no surface volumes")
+        if self.settings.drive_dir:   # maps from the user's own Colab runs, listed next to the published ones
+            for r in self.runs():
+                for v in info.volumes:
+                    tif = run_prediction(self.settings.drive_dir, r.id, scroll, segment, v.name)
+                    if tif:
+                        info.predictions.append(PredictionInfo(f"mine-{r.id}", str(tif), v.name, local=tif))
         return info
+
+    def runs(self) -> list[RunInfo]:
+        """Finished runs on the Drive folder, re-read at most every RUNS_TTL_S seconds."""
+        if not self.settings.drive_dir:
+            return []
+        now = time.monotonic()
+        with self._runs_lock:
+            if self._runs is None or now - self._runs_at >= RUNS_TTL_S:
+                self._runs, self._runs_at = list_runs(self.settings.drive_dir), now
+            return self._runs
 
     def volume(self, scroll: str, segment: str, volume: str) -> SurfaceVolume:
         def make():

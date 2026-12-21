@@ -479,3 +479,48 @@ def test_drive_status_reports_sync(tmp_path, v2_volume_store):
         app.state.scrollkit.mirror.sync_once()
         st = c.get("/api/drive/status").json()
     assert st["enabled"] is True and st["copied"] > 0 and st["error"] is None and st["last_sync"]
+
+
+def _drive_app(tmp_path, v2_volume_store):
+    import json as _json
+    bucket = tmp_path / "bucket"
+    bucket.mkdir(exist_ok=True)
+    tifffile.imwrite(bucket / "p.tif", np.zeros((600, 700), np.uint8), tile=(64, 64), compression="zlib")
+    drive = tmp_path / "drive"
+    run = drive / "runs" / "0001-20270104-1530"
+    seg = run / "S" / "seg" / VOL
+    seg.mkdir(parents=True)
+    pred = np.zeros((600, 700), np.uint8)
+    pred[10:60, 10:60] = 250
+    tifffile.imwrite(seg / "prediction.tif", pred, tile=(64, 64), compression="zlib")
+    (seg / "uncertain.json").write_text(_json.dumps([{"x": 30, "y": 40, "layer": 16, "p": 0.5, "why": "w"}]))
+    (run / "heldout.json").write_text(_json.dumps({"segment": "h", "base": {"f05": 0.4, "prauc": 0.5},
+                                                   "run": {"f05": 0.45, "prauc": 0.55}}))
+    (run / "run.json").write_text(_json.dumps({"id": run.name, "created": "2027-01-04T15:30:00", "status": "done",
+                                               "settings": {}, "labels_used": {}, "val": {"f1": 0.6}}))
+    s = Settings(cache_dir=tmp_path / "cache", labels_dir=tmp_path / "labels", cache_limit_bytes=10**9,
+                 bucket=str(bucket).replace("\\", "/"), drive_dir=drive)
+    return create_app(s, catalog=FakeCatalog(bucket), store_opener=lambda settings, path: v2_volume_store)
+
+
+def test_segment_lists_mine_prediction_with_its_volume(tmp_path, v2_volume_store):
+    c = TestClient(_drive_app(tmp_path, v2_volume_store))
+    preds = c.get("/api/segments/S/seg").json()["predictions"]
+    mine = [p for p in preds if p["name"] == "mine-0001-20270104-1530"]
+    assert len(mine) == 1 and mine[0]["volume_hint"] == VOL
+    r = c.get(f"/api/tiles/pred/S/seg/{VOL}/mine-0001-20270104-1530/0/0/0.png")
+    assert r.status_code == 200
+
+
+def test_runs_endpoint_empty_without_drive(client):
+    assert client.get(f"/api/runs/S/seg/{VOL}").json() == {"runs": []}
+
+
+def test_runs_endpoint_lists_scores_and_uncertain(tmp_path, v2_volume_store):
+    c = TestClient(_drive_app(tmp_path, v2_volume_store))
+    runs = c.get(f"/api/runs/S/seg/{VOL}").json()["runs"]
+    assert len(runs) == 1
+    r = runs[0]
+    assert r["id"] == "0001-20270104-1530" and r["has_prediction"] is True
+    assert r["heldout"]["f05"] == 0.45 and r["base_heldout"]["f05"] == 0.4 and r["val"]["f1"] == 0.6
+    assert r["uncertain"][0]["x"] == 30

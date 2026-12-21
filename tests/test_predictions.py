@@ -136,3 +136,15 @@ def test_tile_while_rebuilding_does_not_crash(tmp_path):
     for t in ts:
         t.join()
     assert errors == []
+
+
+def test_local_prediction_overlay_converts_without_fs(tmp_path):
+    src = _pattern(600, 700)
+    tif = tmp_path / "run" / "prediction.tif"
+    tif.parent.mkdir()
+    tifffile.imwrite(tif, src, tile=(64, 64), compression="zlib")
+    s = Settings(cache_dir=tmp_path / "cache", labels_dir=tmp_path / "labels", cache_limit_bytes=10**9)
+    p = PredictionInfo(name="mine-0001-20270104-1530", path=str(tif), volume_hint=None, local=tif)
+    ov = PredictionOverlay.load(None, s, p, (600, 700))
+    np.testing.assert_array_equal(ov.tile(0, 1, 1), src[256:512, 256:512])
+    assert ov.dir.name != "mine-0001-20270104-1530.zarr"     # keyed by the file, not the shared run name
