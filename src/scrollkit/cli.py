@@ -27,6 +27,7 @@ def parse_args(argv=None) -> argparse.Namespace:
     s.add_argument("--cache-dir", type=Path)
     s.add_argument("--cache-gb", type=float)
     s.add_argument("--labels-dir", type=Path)
+    s.add_argument("--drive-dir", type=Path, help="shared Google Drive folder for Colab training")
     s.add_argument("--open-browser", action=argparse.BooleanOptionalAction, default=True)
     v = sub.add_parser("volumes", help="list a scroll's 3D CT volumes")
     v.add_argument("scroll")
@@ -84,6 +85,8 @@ def build_settings(a: argparse.Namespace) -> Settings:
         s.cache_limit_bytes = int(a.cache_gb * GB)
     if a.labels_dir:
         s.labels_dir = a.labels_dir
+    if getattr(a, "drive_dir", None):
+        s.drive_dir = a.drive_dir
     return s
 
 
@@ -100,7 +103,8 @@ def main(argv=None) -> None:
     settings = build_settings(a)
     url = f"http://{'127.0.0.1' if a.host in ('0.0.0.0', '::') else a.host}:{a.port}/"
     print(f"scrollkit: {url}  (cache {settings.cache_dir}, limit {settings.cache_limit_bytes / GB:.1f} GB; "
-          f"labels {settings.labels_dir})")
+          f"labels {settings.labels_dir}"
+          + (f"; Drive {settings.drive_dir}" if settings.drive_dir else "") + ")")
     if a.open_browser:
         threading.Timer(1.5, webbrowser.open, args=(url,)).start()
     uvicorn.run(create_app(settings), host=a.host, port=a.port, log_level="warning")

@@ -21,6 +21,8 @@ if not exist ".venv\Scripts\scrollkit.exe" (
     ".venv\Scripts\python.exe" -m pip install -e . || goto :error
 )
 
+rem Wspolny folder Google Drive do uczenia w Colabie (usun "rem", zeby wlaczyc):
+rem set SCROLLKIT_DRIVE_DIR=G:\My Drive\scrollkit
 echo Uruchamiam scrollkit. Zamknij to okno albo nacisnij Ctrl+C, zeby zatrzymac.
 ".venv\Scripts\scrollkit.exe" serve --cache-gb 20
 if errorlevel 1 goto :error

@@ -15,6 +15,7 @@ class Settings:
     labels_dir: Path
     cache_limit_bytes: int = 10 * GB
     bucket: str = DEFAULT_BUCKET
+    drive_dir: Path | None = None   # shared Google Drive folder (labels mirror + Colab runs)
 
     @classmethod
     def default(cls) -> "Settings":
@@ -22,4 +23,6 @@ class Settings:
         cache_dir = Path(os.environ.get("SCROLLKIT_CACHE_DIR", home / "cache"))
         labels_dir = Path(os.environ.get("SCROLLKIT_LABELS_DIR", home / "labels"))
         gb = float(os.environ.get("SCROLLKIT_CACHE_GB", "10"))
-        return cls(cache_dir=cache_dir, labels_dir=labels_dir, cache_limit_bytes=int(gb * GB))
+        drive = os.environ.get("SCROLLKIT_DRIVE_DIR")
+        return cls(cache_dir=cache_dir, labels_dir=labels_dir, cache_limit_bytes=int(gb * GB),
+                   drive_dir=Path(drive) if drive else None)

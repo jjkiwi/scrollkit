@@ -24,3 +24,8 @@ def test_cli_export_dicom_args(tmp_path):
     assert a.center == (10000, 3000, 4500) and a.size == (256, 256, 256) and a.level == 1
     a = parse_args(["export-dicom", "S", "--size", "64,512,512", "--out", "d"])
     assert a.center is None and a.size == (64, 512, 512) and a.level == 0
+
+
+def test_cli_drive_dir(tmp_path):
+    s = build_settings(parse_args(["serve", "--drive-dir", str(tmp_path)]))
+    assert s.drive_dir == tmp_path
