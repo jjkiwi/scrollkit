@@ -1,6 +1,7 @@
 """FastAPI app: tiles, label editing and export."""
 from __future__ import annotations
 
+from contextlib import asynccontextmanager
 from dataclasses import asdict
 import json
 from pathlib import Path
@@ -48,9 +49,24 @@ class Export3dIn(BaseModel):
 
 
 def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
-    app = FastAPI(title="scrollkit")
     st = AppState(settings, catalog, store_opener)
+
+    @asynccontextmanager
+    async def lifespan(_app):
+        if st.mirror:
+            st.mirror.start()
+        try:
+            yield
+        finally:
+            if st.mirror:
+                st.mirror.stop()
+
+    app = FastAPI(title="scrollkit", lifespan=lifespan)
     app.state.scrollkit = st
+
+    @app.get("/api/drive/status")
+    def drive_status():
+        return st.mirror.status() if st.mirror else {"enabled": False}
 
     @app.exception_handler(NotFound)
     async def _nf(_: Request, e: NotFound):

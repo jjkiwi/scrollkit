@@ -464,3 +464,18 @@ def test_probe_keeps_the_layer_profile_when_the_3d_read_fails(tmp_path, v2_volum
     assert r.status_code == 200, r.text
     j = r.json()
     assert len(j["layers"]) == 33 and j["deep"] is None and j["deep_reason"]
+
+
+def test_drive_status_disabled_without_drive(client):
+    assert client.get("/api/drive/status").json() == {"enabled": False}
+
+
+def test_drive_status_reports_sync(tmp_path, v2_volume_store):
+    s = Settings(cache_dir=tmp_path / "cache", labels_dir=tmp_path / "labels", cache_limit_bytes=10**9,
+                 bucket=str(tmp_path).replace("\\", "/"), drive_dir=tmp_path / "drive")
+    app = create_app(s, catalog=FakeCatalog(tmp_path), store_opener=lambda settings, path: v2_volume_store)
+    with TestClient(app) as c:
+        assert c.post(f"{LBL}/stroke", json={"cls": "ink", "points": [[50, 50]], "radius": 6}).status_code == 200
+        app.state.scrollkit.mirror.sync_once()
+        st = c.get("/api/drive/status").json()
+    assert st["enabled"] is True and st["copied"] > 0 and st["error"] is None and st["last_sync"]

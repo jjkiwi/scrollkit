@@ -14,6 +14,7 @@ from ..cache import open_remote_store
 from ..catalog import Catalog, SegmentInfo
 from ..config import Settings
 from ..labels import LabelStore
+from ..mirror import LabelMirror
 from ..predictions import PredictionOverlay
 from .. import consensus as cs
 from ..textlines import LineModel, background_threshold, band_masks, find_lines, from_json, to_json
@@ -107,6 +108,7 @@ class AppState:
         self.settings = settings
         self.catalog = catalog or Catalog(settings)
         self.store_opener = store_opener or open_remote_store
+        self.mirror = LabelMirror(settings.labels_dir, settings.drive_dir) if settings.drive_dir else None
         self._volumes = _LRU(MAX_OPEN)
         self._preds = _LRU(MAX_OPEN)
         self._labels = _LRU(MAX_OPEN)
