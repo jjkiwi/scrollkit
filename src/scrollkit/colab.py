@@ -18,7 +18,7 @@ def _in_colab() -> bool:
 
 
 def launch(port: int = 8765, labels_dir: str = "/content/drive/MyDrive/scrollkit-labels",
-           cache_gb: float = 10, mount_drive: bool = True) -> None:
+           cache_gb: float = 10, mount_drive: bool = True, drive_dir: str | None = None) -> None:
     if not _in_colab():
         raise RuntimeError("Not running in Google Colab; use `scrollkit serve`")
     from google.colab import drive, output  # type: ignore
@@ -32,7 +32,7 @@ def launch(port: int = 8765, labels_dir: str = "/content/drive/MyDrive/scrollkit
     from .server.app import create_app
 
     settings = Settings(cache_dir=Path("/content/scrollkit-cache"), labels_dir=Path(labels_dir),
-                        cache_limit_bytes=int(cache_gb * GB))
+                        cache_limit_bytes=int(cache_gb * GB), drive_dir=Path(drive_dir) if drive_dir else None)
     server = uvicorn.Server(uvicorn.Config(create_app(settings), host="127.0.0.1", port=port, log_level="warning"))
     threading.Thread(target=server.run, daemon=True).start()
     deadline = time.time() + 30

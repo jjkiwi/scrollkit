@@ -66,6 +66,27 @@ scrollkit export-dicom PHerc0172 --level 3 --size 64,838,1138 --out dicom-whole-
 - Pixel spacing and slice positions are real millimetres (7.91 µm = 0.00791 mm), so the viewer's ruler is correct.
 - Values are raw scan intensities, not Hounsfield units: the CT window presets (bone, lung) do not apply. A window is set from the data.
 
+## Train your own ink model in Colab (February stage)
+
+Labels you paint on the laptop are copied to a Google Drive folder; Colab fine-tunes the published
+PHerc0172 model (`scrollprize/timesformer_scroll5_july_retreat`, MIT) on them and writes the results back.
+
+1. Install **Google Drive for desktop** and sign in. Keep its default *stream files* mode, so the 456 MB
+   model checkpoints in `runs/` stay online and never fill your disk.
+2. Create the folder `My Drive\scrollkit` and start scrollkit with it, e.g. remove `rem` from the
+   `SCROLLKIT_DRIVE_DIR` line in `start.bat`, or run
+   `scrollkit serve --drive-dir "G:\My Drive\scrollkit"`.
+   The **Model** panel section then shows "labels synced N s ago" (every 30 s; painting stays local and fast).
+3. Open `notebooks/scrollkit_colab.ipynb` in Colab with a GPU and run the "Uczenie" part.
+4. Back in scrollkit, pick the run in **Model**: its map `mine-<run>` appears in the prediction list,
+   "Where to label" lists ~20 places where the model is unsure (click to jump there), and the run shows its
+   score on a PHerc1667 segment it never saw next to the base model's (`base 0.41 → 0.44 ▲`). A falling
+   score means the model is learning your strokes rather than ink.
+
+Every round starts from the base weights with all labels so far and gets its own folder
+`runs/NNNN-YYYYMMDD-HHMM/` (`run.json`, `checkpoint.ckpt`, per-scan `prediction.tif` and `uncertain.json`,
+`heldout.json`). Nothing is overwritten.
+
 ## Limits (December release)
 
 - Only segments with a Zarr surface volume. Older TIFF-stack segments are not supported yet, because they cannot be read in pieces.
