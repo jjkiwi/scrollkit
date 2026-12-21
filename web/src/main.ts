@@ -8,6 +8,7 @@ import { voxelFromName } from "./aidsmath";
 import { Brush } from "./brush";
 import { Panel } from "./panel";
 import { Viewer } from "./viewer";
+import { syncText, type RunSummary } from "./model";
 
 const DEFAULT = { s: "PHerc0172", g: "20250917143559-w062_20250917143559205_flatboi" };
 const $ = <T extends HTMLElement>(id: string) => document.getElementById(id) as T;
@@ -70,6 +71,19 @@ const panel = new Panel($("panel"), {
     const depth = lastProbe.layers.length;
     if (l >= 0 && l < depth) { panel.setDeepOffset(null); panel.setLayer(l); }
     else if (lastProbe.deep) panel.setDeepOffset(Math.max(-60, Math.min(60, l - Math.floor(depth / 2))));
+  },
+  selectRun: (id) => {
+    selectedRun = id;
+    const r = runs.find((q) => q.id === id);
+    panel.setRuns(runs, selectedRun);
+    panel.setUncertain(r?.uncertain ?? []);
+    if (r && !(r.has_prediction && panel.selectPrediction(`mine-${id}`)))
+      status(r.has_prediction ? "Reload the page to list this run's map." : "This run has no ink map for this scan.");
+  },
+  goToPlace: (p) => {
+    panel.setDeepOffset(null);
+    panel.setLayer(p.layer);
+    viewer.centerOn(p.x, p.y);
   },
   goToPin: (id) => {
     const p = aids.doc.pins.find((q) => q.id === id);
@@ -166,6 +180,8 @@ async function chooseVolume(name: string, layer?: number, at?: { x: number; y: n
   aids.bands = null;
   panel.linesMessage("");
   panel.setLinesAvailable(preds.length > 0);
+  selectedRun = null;
+  refreshModel();
   try {
     aids.setDoc(await api.annotations(base), voxelUm);
     panel.setPins(aids.doc.pins);
@@ -217,6 +233,27 @@ window.addEventListener("keydown", (e) => {
   }
 });
 window.addEventListener("keyup", (e) => { if (e.code === "Space") brush.spaceHeld = aids.spaceHeld = false; });
+
+// ---------- model runs (Colab, via the Drive folder) ----------
+let runs: RunSummary[] = [];
+let selectedRun: string | null = null;
+let modelSeq = 0;
+async function refreshModel(): Promise<void> {
+  const seq = ++modelSeq;
+  try {
+    const st = await api.driveStatus();
+    if (seq !== modelSeq) return;
+    panel.setDrive(syncText(st, Date.now() / 1000), st.enabled);
+    if (!st.enabled || !vol) return;
+    const r = await api.runs(base);
+    if (seq !== modelSeq) return;
+    runs = r.runs;
+    if (selectedRun && !runs.some((q) => q.id === selectedRun)) selectedRun = null;
+    panel.setRuns(runs, selectedRun);
+    panel.setUncertain(runs.find((q) => q.id === selectedRun)?.uncertain ?? []);
+  } catch { /* server restarting or out of date */ }
+}
+setInterval(refreshModel, 60_000);
 
 // ---------- cache meter ----------
 async function cacheMeter(): Promise<void> {

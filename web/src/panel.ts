@@ -1,4 +1,5 @@
 import type { Pin, PredictionInfo } from "./api";
+import { formatScore, labelsUsedText, type RunSummary, type UncertainPlace } from "./model";
 import { predOptions } from "./predlist";
 import type { Tool } from "./brush";
 import type { AidParams } from "./aids";
@@ -22,6 +23,8 @@ export interface PanelEvents {
   shadeBands(on: boolean): void;
   autoNotink(on: boolean): void;
   probePick(chartX: number): void;
+  selectRun(id: string): void;
+  goToPlace(p: UncertainPlace): void;
 }
 
 export const PANEL_HTML = `
@@ -48,6 +51,11 @@ export const PANEL_HTML = `
 <label><select id="pred" style="width:100%"></select></label>
 <label>Opacity <input id="predOpacity" type="range" min="0" max="100" value="60"></label>
 <label>Threshold <span id="thrVal"></span><input id="thr" type="range" min="0" max="255" value="128"></label>
+<h3>Model</h3>
+<p id="syncMsg" class="msg"></p>
+<ol id="runList" class="pins"></ol>
+<p class="msg" id="whereHead">Where to label</p>
+<ol id="uncList" class="pins"></ol>
 <h3>Text lines</h3>
 <div class="row"><button id="detectLines" title="Find text lines from where the models see ink">Detect text lines</button></div>
 <label><input id="shadeBands" type="checkbox" checked> shade text bands</label>
@@ -305,6 +313,55 @@ export class Panel {
       li.addEventListener("click", () => this.ev.goToPin(p.id));
       list.appendChild(li);
     });
+  }
+
+  /** Drive mirror line; the runs lists only make sense with a Drive folder. */
+  setDrive(text: string, enabled: boolean): void {
+    this.$("syncMsg").textContent = text;
+    for (const id of ["runList", "whereHead", "uncList"]) this.$(id).hidden = !enabled;
+  }
+
+  setRuns(runs: RunSummary[], selected: string | null): void {
+    const list = this.$("runList");
+    list.innerHTML = "";
+    if (!runs.length) {
+      list.innerHTML = `<li class="empty">No training runs yet: run "Ucz" in the Colab notebook.</li>`;
+      return;
+    }
+    for (const r of runs) {
+      const li = document.createElement("li");
+      const val = r.val?.f1 != null ? ` · own check F1 ${r.val.f1.toFixed(2)}` : "";
+      const used = labelsUsedText(r);
+      li.textContent = `${r.id.slice(0, 4)} · ${r.created.slice(0, 16).replace("T", " ")} · held-out ${formatScore(r.base_heldout, r.heldout)}${val}${used ? " · " + used : ""}`;
+      li.title = (r.has_prediction ? "Show this run's ink map" : "This run has no map for this scan")
+        + (r.heldout_segment ? ` · held-out segment ${r.heldout_segment}` : "");
+      if (r.id === selected) li.style.fontWeight = "bold";
+      li.addEventListener("click", () => this.ev.selectRun(r.id));
+      list.appendChild(li);
+    }
+  }
+
+  setUncertain(places: UncertainPlace[]): void {
+    const list = this.$("uncList");
+    list.innerHTML = "";
+    if (!places.length) { list.innerHTML = `<li class="empty">Pick a run to see where the model is unsure.</li>`; return; }
+    places.forEach((p, i) => {
+      const li = document.createElement("li");
+      li.textContent = `#${i + 1} · x ${Math.round(p.x)} y ${Math.round(p.y)} · p ${p.p.toFixed(2)}${p.why ? " · " + p.why : ""}`;
+      li.title = "Go there and label it";
+      li.addEventListener("click", () => this.ev.goToPlace(p));
+      list.appendChild(li);
+    });
+  }
+
+  /** Shows a named prediction (e.g. a run's mine-<id> map) if it is in the list. */
+  selectPrediction(name: string): boolean {
+    const sel = this.$<HTMLSelectElement>("pred");
+    if (![...sel.options].some((o) => o.value === name)) return false;
+    sel.value = name;
+    this.$<HTMLInputElement>("predOn").checked = true;
+    this.readPred(false);
+    return true;
   }
 
   setAutoNotink(on: boolean): void { this.$<HTMLInputElement>("autoNotink").checked = on; }
