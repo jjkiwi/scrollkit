@@ -139,3 +139,11 @@ def test_pack_holds_every_finished_map(tmp_path):
     reader.combine(JOB, tmp_path)
     z = reader.pack([JOB, reader.SEEN], tmp_path, tmp_path / "o.zip")
     assert len(zipfile.ZipFile(z).namelist()) == 8
+
+
+def test_notebooks_are_in_english():
+    import json
+    from pathlib import Path
+    for p in sorted((Path(__file__).parents[1] / "notebooks").glob("*.ipynb")):
+        text = "".join("".join(c["source"]) for c in json.loads(p.read_text(encoding="utf-8"))["cells"])
+        assert not set(text) & set("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ"), p.name

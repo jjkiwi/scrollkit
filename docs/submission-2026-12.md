@@ -17,6 +17,8 @@
 bucket. It comes with a Colab notebook that runs three community ink models with one control run, averages their maps and hands them back to
 the viewer.
 
+![One place on PHerc0172 w081 in scrollkit: scan, published map, reader-v4, mean of three](img/scrollkit-w081.gif)
+
 ### 1. Which scroll data did you work on?
 
 - PHerc0172 (Scroll 5): segments w062 and w081, 7.91 um surface volumes, the 3D scan, the tifxyz mesh and the published ink maps.
@@ -72,7 +74,7 @@ The mean has the best or equal average precision on all four segments, but its l
 We see KAI KAK here, and the older map, from a different network, shows the same shapes. This is a working observation by a
 non-papyrologist, made with AI help. It has not been confirmed by a papyrologist and is not claimed as a new reading.
 
-**Software.** 247 offline tests, plus online tests that compare our export with the official PHerc1667 labels in the bucket.
+**Software.** 248 offline tests, plus online tests that compare our export with the official PHerc1667 labels in the bucket.
 
 ### Known limits
 

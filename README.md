@@ -2,6 +2,11 @@
 
 **Browse any Vesuvius Challenge segment straight from the open-data bucket, see the published ink predictions on top of it, and paint ink / not-ink labels. Labels export in the official `ink-labels` format. You never download a whole segment.**
 
+![One place on PHerc0172 w081: the scan alone, the published ink map, reader-v4, and the mean of three models](docs/img/scrollkit-w081.gif)
+
+*The same papyrus with no overlay, the published ink map, reader-v4, and the mean of three community models. The maps show where models
+suspect ink; the letters have not been confirmed by a papyrologist.*
+
 The 2026 open-problems list names two pain points: full local copies of the data shut contributors out, and many tools cannot stream. scrollkit is built around both:
 
 - **Streaming first.** Surface volumes are OME-Zarr in `s3://vesuvius-challenge-open-data`. scrollkit reads only the chunks under your viewport. A disk cache with LRU eviction keeps local data under a limit you set (10 GB by default). The current usage shows in the top bar.
@@ -21,7 +26,7 @@ On Windows, from a clone of this repo, double-click `start.bat` (cache limit 20 
 Options: `--cache-gb 10`, `--cache-dir`, `--labels-dir`, `--host 0.0.0.0` (on a VM; tunnel or firewall it yourself), `--port`.
 The same settings can come from the environment variables `SCROLLKIT_CACHE_GB`, `SCROLLKIT_CACHE_DIR` and `SCROLLKIT_LABELS_DIR`.
 
-**Colab:** open `notebooks/scrollkit_colab.ipynb` and run both cells. Labels go to `MyDrive/scrollkit-labels`, so they survive runtime restarts.
+**Colab:** open `notebooks/scrollkit_colab.ipynb` and run the first two code cells. Labels go to `MyDrive/scrollkit-labels`, so they survive runtime restarts.
 
 ## Using it
 
@@ -38,7 +43,8 @@ The same settings can come from the environment variables `SCROLLKIT_CACHE_GB`, 
 | `L` Line | Drag along a row of text to draw a guide line. "Repeat last line" copies it at the set spacing (default 4.6 mm) to show where the other rows should be. |
 | `K` Place pin | Remembers a place: position plus the current layer, with a note. Click an entry under "Places" to go back to it on that layer. |
 | Shift+click | Deletes the nearest template, line or pin. |
-| Export | Official zarr or PNG. The saved path is shown in the panel. |
+| Export | Official zarr, PNG, or 3D labels: every painted pixel becomes a short column of voxels in the scroll's 3D scan. The saved path is shown in the panel. |
+| `D` Depth probe | Click a point to plot its brightness through all layers and up to 60 voxels beyond them in the 3D scan. Click the plot to go to that depth. |
 | Ink prediction: "All models: agreement" / "dispute" | Agreement is stronger where more of the published models see ink (default when there are two or more). Dispute marks in magenta where they disagree: good places to check by hand. |
 | Detect text lines, "Lines: strongest hits" | Finds the rows of text from the predictions (once per segment, then cached) and keeps only the strongest hits inside the rows. The "top %" slider sets how strong; the threshold is the local background measured between rows. Optional: export the space between rows as not-ink (your own ink strokes always win). |
 | `F` fibre filter | Suppresses the horizontal/vertical papyrus fibre stripes. Diagonals and curves stay. "Learned" removes what the space between text rows looks like (needs detected lines, otherwise falls back). |
@@ -81,7 +87,9 @@ thin dark lines that run *across* the fibres, as cracked ink does. The copy appe
 It finds suspicious texture, not ink. On two test areas of PHerc0172, kept places fell on the published ink maps
 about twice as often as on empty papyrus in layers 18-22, and barely more often in layers 10-14.
 
-## Train your own ink model in Colab (February stage)
+## Train your own ink model in Colab
+
+Experimental: so far this has been tested on synthetic data only, not in a full run on real labels.
 
 Labels you paint on the laptop are copied to a Google Drive folder; Colab fine-tunes the published
 PHerc0172 model (`scrollprize/timesformer_scroll5_july_retreat`, MIT) on them and writes the results back.
@@ -92,7 +100,7 @@ PHerc0172 model (`scrollprize/timesformer_scroll5_july_retreat`, MIT) on them an
    `SCROLLKIT_DRIVE_DIR` line in `start.bat`, or run
    `scrollkit serve --drive-dir "G:\My Drive\scrollkit"`.
    The **Model** panel section then shows "labels synced N s ago" (every 30 s; painting stays local and fast).
-3. Open `notebooks/scrollkit_colab.ipynb` in Colab with a GPU and run the "Uczenie" part.
+3. Open `notebooks/scrollkit_colab.ipynb` in Colab with a GPU and run the "Train a model on your labels" part.
 4. Back in scrollkit, pick the run in **Model**: its map `mine-<run>` appears in the prediction list,
    "Where to label" lists ~20 places where the model is unsure (click to jump there), and the run shows its
    score on a PHerc1667 segment it never saw next to the base model's (`base 0.41 → 0.44 ▲`). A falling
@@ -105,20 +113,34 @@ Every round starts from the base weights with all labels so far and gets its own
 ## Running community ink models in Colab
 
 `notebooks/reader_v4_colab.ipynb` runs reader-v4, reader-v3 (DomRusso2) and argus-v3 (ruiconte), all MIT, through the
-organizers' inference command and averages their maps. On four segments with official ink labels that none of them
-trained on (PHerc0841 x3, PHerc0009B x1) the average precision was 0.792 for the mean, 0.780 for argus-v3, 0.776 for
-reader-v3 and 0.751 for reader-v4. Four segments are few: the lead over argus-v3 is small.
+organizers' inference command and averages their maps. Mean scores on four segments with official ink labels (PHerc0841 x3,
+PHerc0009B x1), none of which is in the models' published training data:
+
+| Map | AUC | Average precision | False ink at 80% recall |
+|---|---|---|---|
+| ink_9um (organizers' baseline) | 0.755 | 0.570 | 49.0% |
+| reader-v4 | 0.875 | 0.751 | 22.3% |
+| reader-v3 | 0.888 | 0.776 | 19.2% |
+| argus-v3 | 0.893 | 0.780 | 16.2% |
+| mean of the last three | 0.896 | 0.791 | 16.3% |
+
+![Official labels, baseline, two single models and the mean on four segments](docs/img/submission-2026-12/four-segments.jpg)
+
+Read these with care. Four segments are few and the lead over argus-v3 is small. Other segments of PHerc0009B were used for training, so
+only PHerc0841 is a fully unseen scroll. Whether models helped to make the official labels is
+[an open question](https://github.com/ScrollPrize/villa/issues/3057).
 
 The notebook first reproduces each model's published map on PHerc0009B as a control, then reads PHerc0172 w081 (not in
 the training data) and w062 (a training segment, so not independent evidence). Unzip the result into
 `~/.scrollkit/maps`; the maps appear in the prediction list as `mine-combined`, `mine-reader-v4` and so on. Any map
 named `<name>__<scroll>__<segment>__<volume>.tif` in that folder is listed the same way.
 
-## Limits (December release)
+## Limits
 
-- Only segments with a Zarr surface volume. Older TIFF-stack segments are not supported yet, because they cannot be read in pieces.
-- Labels belong to one (segment, surface volume) pair, in that volume's pixel grid.
-- Next releases: projecting labels into 3D (CT space) with a depth probe, training an ink model in Colab with active learning, and a "first letters" finder.
+- Only segments with a Zarr surface volume. Older TIFF-stack segments are not supported, because they cannot be read in pieces.
+- Labels belong to one (segment, surface volume) pair, in that volume's pixel grid. Moving them between scans is not supported.
+- 3D labels use our own simple layout (0 = unlabeled, 1 = not ink, 2 = ink), because there is no official one yet.
+- Written and tested on Windows and in Colab. Linux and macOS should work but have not been tried by us.
 
 ## Development
 
