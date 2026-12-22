@@ -512,6 +512,23 @@ def test_segment_lists_mine_prediction_with_its_volume(tmp_path, v2_volume_store
     assert r.status_code == 200
 
 
+def test_map_dropped_in_the_maps_folder_is_listed_and_drawn(tmp_path, v2_volume_store):
+    import dataclasses
+    from scrollkit.maps import map_filename
+    app = _drive_app(tmp_path, v2_volume_store)
+    st = app.state.scrollkit
+    maps = tmp_path / "maps"
+    maps.mkdir()
+    st.settings = dataclasses.replace(st.settings, drive_dir=None, maps_dir=maps)
+    pred = np.full((600, 700), 200, np.uint8)
+    tifffile.imwrite(maps / map_filename("reader-v4", "S", "seg", VOL), pred)
+    tifffile.imwrite(maps / map_filename("reader-v4", "S", "seg", "gone-scan"), pred)
+    c = TestClient(app)
+    mine = [p for p in c.get("/api/segments/S/seg").json()["predictions"] if p["name"].startswith("mine-")]
+    assert [(p["name"], p["volume_hint"]) for p in mine] == [("mine-reader-v4", VOL)]
+    assert c.get(f"/api/tiles/pred/S/seg/{VOL}/mine-reader-v4/0/0/0.png").status_code == 200
+
+
 def test_runs_endpoint_empty_without_drive(client):
     assert client.get(f"/api/runs/S/seg/{VOL}").json() == {"runs": []}
 

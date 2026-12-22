@@ -102,6 +102,14 @@ Every round starts from the base weights with all labels so far and gets its own
 `runs/NNNN-YYYYMMDD-HHMM/` (`run.json`, `checkpoint.ckpt`, per-scan `prediction.tif` and `uncertain.json`,
 `heldout.json`). Nothing is overwritten.
 
+## Running reader-v4 in Colab
+
+`notebooks/reader_v4_colab.ipynb` runs the community model [reader-v4](https://github.com/DomRusso2/reader-v4) (MIT)
+through the organizers' inference command. It first reproduces a published map on PHerc0009B as a control, then
+reads PHerc0172 w081 (never in the model's training data) and w062 (a training segment, so not independent evidence).
+Unzip the result into `~/.scrollkit/maps`; the maps appear in the prediction list as `mine-reader-v4`.
+Any map named `<name>__<scroll>__<segment>__<volume>.tif` in that folder is listed the same way.
+
 ## Limits (December release)
 
 - Only segments with a Zarr surface volume. Older TIFF-stack segments are not supported yet, because they cannot be read in pieces.

@@ -17,6 +17,7 @@ from ..catalog import Catalog, PredictionInfo, SegmentInfo
 from ..config import Settings
 from ..labels import LabelStore
 from ..mirror import LabelMirror
+from ..maps import local_maps
 from ..runs import RunInfo, list_runs, run_prediction
 from ..predictions import PredictionOverlay
 from ..weave import local_volumes
@@ -154,6 +155,7 @@ class AppState:
                     tif = run_prediction(self.settings.drive_dir, r.id, scroll, segment, v.name)
                     if tif:
                         info.predictions.append(PredictionInfo(f"mine-{r.id}", str(tif), v.name, local=tif))
+        info.predictions += [m for m in local_maps(self.settings.maps_dir, scroll, segment) if m.volume_hint in names]
         return info
 
     def source(self, scroll: str, segment: str, volume: str) -> str:
