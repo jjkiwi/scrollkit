@@ -64,7 +64,7 @@ Runda, która nie spełnia któregokolwiek progu, dostaje w raporcie „nieprzyj
 Ograniczenia, które trafiają do raportu: PHerc0172 nie ma oficjalnych etykiet, a linie na w087 rysuje ta sama osoba, która widziała mapy
 modeli. Wynik mówi więc „zgodniej z okiem użytkownika”, a nie „udowodniono litery”. w081 leży obok w080, który modele znały.
 
-## Etap D, po dostrajaniu: koder 3D wstępnie uczony bez etykiet (DINO)
+## Etap D, po dostrajaniu: koder 3D wstępnie uczony (DINO)
 
 Pytanie: czy sieć o innej budowie widzi tusz, który gubią wszystkie trzy obecne modele?
 
@@ -91,8 +91,10 @@ Każdy wariant liczymy z dwoma ziarnami losowymi, żeby odróżnić zysk od przy
 Sama nie musi być lepsza od obecnej sieci: wystarczy, że myli się w innych miejscach.
 
 **Zanim zaczniemy:**
-- zgoda lub licencja: oba pliki DINO nie mają opisu ani licencji, trzeba zapytać organizatorów;
-- sprawdzić, na których zwojach uczono DINO. Jeśli na zwojach testowych, zapisujemy to w raporcie;
+- licencja: oba pliki DINO nie mają opisu ani licencji. Pytanie o wersję 9,6 µm jest już zadane (ScrollPrize/villa, zgłoszenie 2946,
+  bez odpowiedzi 2026-12-22);
+- **DINO 9,6 µm nie jest w pełni „bez etykiet”.** Według tego zgłoszenia jego konfiguracja zawiera też cel związany z tuszem, a wśród
+  39 skanów są PHerc0139, PHerc1667 i PHercParis4. PHerc1667 nie może więc służyć jako zwój testowy. Wersję 8 µm trzeba sprawdzić;
 - sprawdzić, czy plik wczytuje się kodem z villa (`pretrained_backbones`), i zmierzyć czas jednego kroku na GPU przed pełnym uczeniem.
 
 ## Czego nie robimy teraz

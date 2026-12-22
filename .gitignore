@@ -11,3 +11,6 @@ web/node_modules/
 # research data: Herculaneum ink masks are CC BY-NC 4.0, never publish them here
 research/letters/masks/
 research/letters/data/
+
+# row images made from scan data (CC BY-NC 4.0), local only
+research/w081/wiersze/

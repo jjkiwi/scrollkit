@@ -1,34 +1,100 @@
-# Progress Prize submission — December 2026: scrollkit
+# Progress Prize submission, December 2026: scrollkit
 
-**Repository:** https://github.com/jjkiwi/scrollkit (MIT)
-**Category:** tooling / ink labeling
+> **DRAFT, not submitted.** Form: December 2026 Progress Prizes. Deadline: December 31, 2026, 11:59pm Pacific.
 
-## What it is
+## Form fields
 
-scrollkit is a browser tool for viewing segments and labeling ink. It streams surface volumes directly from the open-data bucket, so you never download a whole segment. It also overlays the ink predictions that are already published for each segment and exports labels in the official `ink-labels` layout.
+| Field | Answer |
+|---|---|
+| Full name | *(fill in)* |
+| Team | Individual *(confirm)* |
+| Discord display name | *(optional)* |
+| URL | https://github.com/jjkiwi/scrollkit |
 
-## The problem it addresses
+## What is your contribution?
 
-The 2026 open-problems list says that full local copies of the data shut contributors out, and that many tools cannot stream. Labeling ink usually means downloading gigabytes per segment first. scrollkit opens any Zarr-backed segment within seconds and keeps local disk use under a hard limit, 10 GB by default. It runs on a laptop, a VM or free Colab.
+**scrollkit** (MIT) is a browser tool for finding, checking and labeling ink on any Zarr-backed segment, streamed from the open-data
+bucket. It comes with a Colab notebook that runs three community ink models with one control run, averages their maps and hands them back to
+the viewer.
 
-## What's new
+### 1. Which scroll data did you work on?
 
-1. **Streaming with a hard disk limit.** Chunk-level reads from S3 go through an LRU disk cache, and empty (sparse) chunks are remembered as well. Tested on PHerc0172.
-2. **Published predictions as an editable starting point.** The TIFFs in `ink-detection/` are converted once into a local multiscale pyramid and drawn over the segment, aligned even when their resolution differs from the volume. Labeling becomes correcting the model.
-3. **Two-class labels: ink and confirmed not-ink.** Export writes `inklabels.zarr`, plus `supervision.zarr` marking the area that was actually labeled. The format matches the official PHerc1667 labels (OME-Zarr 0.5, zarr v3, uint8 0/255, levels 0–5); an automated test checks this against the bucket. Export reads in strips, so a 41600×79600 segment exports without loading it into RAM.
-4. **Depth tools for spotting crackle.** Layer slider, max/mean projection over ±r layers, contrast window.
+- PHerc0172 (Scroll 5): segments w062 and w081, 7.91 um surface volumes, the 3D scan, the tifxyz mesh and the published ink maps.
+- PHerc0841 (three segments) and PHerc0009B (one segment): published ink maps and official ink labels, for the comparison below.
+- PHerc1667: official labels, to check our export format.
+
+### 2. How does it increase the probability of reading the scrolls?
+
+It shortens the path from "a segment is published" to "a person checks a possible letter against the scan":
+
+- **No local copy.** Only the chunks on screen are downloaded, under a disk limit you set. We work on a laptop with 16 GB of RAM and no
+  NVIDIA GPU.
+- **Better maps without training.** The notebook runs reader-v4, reader-v3 (both by DomRusso2) and argus-v3 (by ruiconte) through the
+  organizers' inference code. It stops unless each model reproduces its own published map first.
+- **Checking tools next to the map.** Blink between two scans, depth probe, reading up to 60 voxels beyond the layers through the 3D scan,
+  mirror view, agreement and dispute between models, text-line detection, letter outlines at real size, pins with notes.
+- **Corrections become data.** Ink and not-ink strokes export in the official `ink-labels` layout, and also as 3D voxel labels in the
+  scroll's own grid.
+
+### 3. What does it enable that was not possible before?
+
+- Going from any published PHerc0172 segment to an averaged three-model map, a side-by-side check and exportable labels, with a browser and
+  Colab only.
+- Turning 2D strokes into 3D labels in the scan's voxel grid, through the segment's mesh, from the same interface.
+
+We do not claim a new ink model. The models are other people's work and are credited above.
+
+### 4. What evidence have you provided?
+
+**Averaging three models, on four segments with official labels.** None of the four segments is in the published training configuration of
+reader-v3, and the authors describe the other two as built on the same data. Three are from PHerc0841, a scroll the models never trained on. The fourth is
+from PHerc0009B, where other segments of the same scroll were used for training.
+
+| Map | AUC | Average precision | False ink at 80% recall |
+|---|---|---|---|
+| ink_9um (organizers' baseline) | 0.755 | 0.570 | 49.0% |
+| reader-v4 | 0.875 | 0.751 | 22.3% |
+| reader-v3 | 0.888 | 0.776 | 19.2% |
+| argus-v3 | 0.893 | 0.780 | **16.2%** |
+| **mean of the last three** | **0.896** | **0.791** | 16.3% |
+
+![Official labels, baseline, two single models and the mean on four segments](img/submission-2026-12/four-segments.jpg)
+
+*Each window is the 1200 px square with the most labeled area, chosen without looking at any prediction. Gray = not labeled.*
+
+The mean has the best or equal average precision on all four segments, but its lead over argus-v3 is small and it does not lower false ink.
+
+**A segment none of the models trained on: PHerc0172 w081.** In Colab all three models reproduced their published PHerc0009B map (agreement
+1.000). On w081 reader-v4 draws thin, separate strokes where the published map has blots; the mean is thicker but has a cleaner background:
+
+![Row 7 of the right column of w081 on three maps](img/submission-2026-12/w081-row7.jpg)
+
+We see KAI KAK here, and the older map, from a different network, shows the same shapes. This is a working observation by a
+non-papyrologist, made with AI help. It has not been confirmed by a papyrologist and is not claimed as a new reading.
+
+**Software.** 247 offline tests, plus online tests that compare our export with the official PHerc1667 labels in the bucket.
+
+### Known limits
+
+- Four segments from two scrolls are few, so a difference of 0.01 may be chance. Only PHerc0841 is a fully unseen scroll.
+- The origin of the PHerc0841 and PHerc0009B labels is an open question (ScrollPrize/villa issue 3057). If models helped make them, our
+  scores may be too optimistic.
+- The three models share one architecture and much of their training data, so their agreement is not independent confirmation.
+- PHerc0172 w062 was in their training data. We do not use it as evidence.
+- Fine-tuning in Colab from painted labels is included, but has only been tested on synthetic data so far. No results are claimed.
+- Things we tried that did not work well enough: matching letters by template (5 of 13 known letters on PHerc0009B) and a crack-texture
+  filter (kept 17% of ink and 13% of background in its best layer there).
 
 ## How to try it
 
-`pip install git+https://github.com/jjkiwi/scrollkit && scrollkit serve`, or open the Colab notebook in `notebooks/`.
+```bash
+pip install git+https://github.com/jjkiwi/scrollkit
+scrollkit serve
+```
 
-## Demo
+Ink models: `notebooks/reader_v4_colab.ipynb` (GPU runtime). Unzip the result into `~/.scrollkit/maps` and the maps appear in the viewer.
 
-- Screenshot / GIF: TODO (record on PHerc0172 `20250917143559-w062_20250917143559205_flatboi`).
-- Example exported labels: TODO (attach the exported `ink-labels/…` folder).
+## Credits
 
-## Roadmap (next monthly submissions)
-
-- January: project 2D labels into 3D CT space through the segment mesh (tifxyz), plus a depth probe. This turns every brush stroke into 3D training data.
-- February: active-learning ink training in Colab, with a cross-scroll generalization report.
-- March: a "first letters" finder that flags 4 cm² regions likely to contain 10+ letters.
+Models: DomRusso2 (reader-v3, reader-v4), ruiconte (argus-v3), Vesuvius Challenge (ink_9um, published maps, labels, inference code).
+Data: Vesuvius Challenge, CC BY-NC 4.0. scrollkit was written with substantial help from Claude (Anthropic).
