@@ -541,3 +541,38 @@ def test_mine_map_resolves_per_volume_and_stays_out_of_consensus():
     assert pick_prediction(preds, "x-july.tif", "volB") is pub      # published maps keep resolving by name
     assert pick_prediction(preds, "nope", "volA") is None
     assert published_only(preds) == [pub]
+
+
+def _app_with_cleaned(tmp_path, v2_volume_store):
+    import zarr as _z
+    from zarr.storage import LocalStore as _LS
+    bucket = tmp_path / "bucket"
+    bucket.mkdir()
+    tifffile.imwrite(bucket / "p.tif", np.zeros((600, 700), np.uint8), tile=(64, 64), compression="zlib")
+    out = tmp_path / "vols" / "S" / "seg" / "Claude is my friend.zarr"
+    g = _z.open_group(_LS(out), mode="w")
+    for i, (h, w) in enumerate([(600, 700), (300, 350), (150, 175)]):
+        g.create_array(str(i), shape=(33, h, w), dtype="uint8", chunks=(33, 256, 256), fill_value=255)
+    g.attrs["scrollkit"] = {"white": True, "complete": True, "source": VOL, "voxel_um": 7.91}
+    s = Settings(cache_dir=tmp_path / "cache", labels_dir=tmp_path / "labels", cache_limit_bytes=10**9,
+                 bucket=str(bucket).replace("\\", "/"), volumes_dir=tmp_path / "vols")
+    return TestClient(create_app(s, catalog=FakeCatalog(bucket), store_opener=lambda settings, path: v2_volume_store))
+
+
+def test_cleaned_scan_is_listed_next_to_its_source(tmp_path, v2_volume_store):
+    c = _app_with_cleaned(tmp_path, v2_volume_store)
+    src, mine = c.get("/api/segments/S/seg").json()["volumes"]
+    assert (src["name"], src["source"], src["comparable"]) == (VOL, None, [])
+    assert (mine["name"], mine["source"], mine["voxel_um"]) == ("Claude is my friend", VOL, 7.91)
+    assert mine["comparable"] == [VOL]                     # B blinks between the cleaned scan and the original
+    assert c.get("/api/tiles/volume/S/seg/Claude is my friend/0/0/0.webp?layer=3").status_code == 200
+
+
+def test_labels_and_pins_on_cleaned_scan_belong_to_the_source(tmp_path, v2_volume_store):
+    c = _app_with_cleaned(tmp_path, v2_volume_store)
+    body = {"cls": "ink", "points": [[200, 200]], "radius": 8, "layer": 16}
+    assert c.post("/api/labels/S/seg/Claude is my friend/stroke", json=body).status_code == 200
+    pin = {"stamps": [], "lines": [], "pins": [{"id": "a", "x": 5, "y": 6, "layer": 3, "note": ""}]}
+    assert c.put("/api/annotations/S/seg/Claude is my friend", json=pin).status_code == 200
+    assert c.get(f"/api/annotations/S/seg/{VOL}").json()["pins"][0]["x"] == 5
+    assert [p.name for p in (tmp_path / "labels" / "S" / "seg").iterdir()] == [VOL]

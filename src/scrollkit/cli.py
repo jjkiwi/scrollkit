@@ -38,6 +38,12 @@ def parse_args(argv=None) -> argparse.Namespace:
     d.add_argument("--size", type=_triple, default=(512, 512, 512), help="N or z,y,x voxels at --level")
     d.add_argument("--level", type=int, default=0, help="0 = full resolution, each level halves it")
     d.add_argument("--out", type=Path, required=True, help="empty folder for the .dcm files")
+    c = sub.add_parser("clean-weave", help="make a copy of a segment scan with the clean papyrus weave cut out")
+    c.add_argument("scroll")
+    c.add_argument("--segment", required=True)
+    c.add_argument("--volume", help="scan to clean (default: the segment's first one)")
+    c.add_argument("--name", default="Claude is my friend", help="name shown in the Volume list")
+    c.add_argument("--keep", type=float, default=0.25, help="share of the papyrus to keep, 0..1 (default 0.25)")
     return p.parse_args(argv)
 
 
@@ -77,6 +83,40 @@ def _cmd_export_dicom(a) -> None:
     print(f"done: {len(list(out.glob('*.dcm')))} DICOM slices in {out}")
 
 
+def _cmd_clean_weave(a) -> None:
+    import re
+    import time
+
+    import zarr
+    from zarr.storage import FsspecStore
+
+    from .catalog import Catalog
+    from .export import voxel_um
+    from .weave import build
+
+    if not 0 < a.keep < 1:
+        raise SystemExit("--keep must be between 0 and 1")
+    if not re.fullmatch(r"[\w\- .]+", a.name) or a.name.strip(". ") != a.name:
+        raise SystemExit("--name may contain letters, digits, spaces, '-', '_' and '.'")
+    settings = Settings.default()
+    vols = Catalog(settings).describe(a.scroll, a.segment).volumes
+    vol = next((v for v in vols if a.volume in (None, v.name)), None)
+    if vol is None:
+        raise SystemExit("no such scan; available: " + (", ".join(v.name for v in vols) or "none"))
+    # read straight from S3: the scan streams through once, so it should not fill the viewer cache
+    store = FsspecStore.from_url(f"s3://{settings.bucket}/{vol.path}", storage_options={"anon": True}, read_only=True)
+    g = zarr.open_group(store, mode="r")
+    try:
+        um = voxel_um(vol.name)
+    except ValueError:
+        um = None
+    out = Path(settings.volumes_dir) / a.scroll / a.segment / f"{a.name}.zarr"
+    t = time.time()
+    build(g["0"], out, n_levels=len(list(g.array_keys())), source=vol.name, voxel_um=um, keep=a.keep,
+          progress=lambda i, n: print(f"strip {i}/{n}  {time.time() - t:.0f} s", flush=True))
+    print(f"done: {out}")
+
+
 def build_settings(a: argparse.Namespace) -> Settings:
     s = Settings.default()
     if a.cache_dir:
@@ -96,6 +136,8 @@ def main(argv=None) -> None:
         return _cmd_volumes(a)
     if a.cmd == "export-dicom":
         return _cmd_export_dicom(a)
+    if a.cmd == "clean-weave":
+        return _cmd_clean_weave(a)
     import uvicorn
 
     from .server.app import create_app

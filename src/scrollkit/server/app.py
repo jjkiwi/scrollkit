@@ -70,6 +70,7 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
         drive = settings.drive_dir
         if not drive:
             return {"runs": []}
+        volume = st.source(scroll, segment, volume)
         out = []
         for r in st.runs():
             held = r.heldout or {}
@@ -112,7 +113,7 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
     def segment(scroll: str, segment: str):
         info = st.segment(scroll, segment)
         out = asdict(info)
-        for p in out["predictions"]:
+        for p in out["predictions"] + out["volumes"]:
             p.pop("local", None)
         n = len(published_only(info.predictions))   # combined views use the organizers' maps only
         out["virtual_predictions"] = (["@agree", "@dispute"] if n >= 2 else []) + (["@lines"] if n else [])
@@ -121,11 +122,12 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
             v["levels"] = [list(l) for l in vol.levels]
             reason = st.deep_reason(scroll, segment, v["name"])
             v["deep"], v["deep_reason"] = reason is None, reason
-            v["comparable"] = [o.name for o in info.volumes
-                               if o.name != v["name"] and st.volume(scroll, segment, o.name).levels == vol.levels]
+            same = [o.name for o in info.volumes if o.name != v["name"] and not o.local
+                    and st.volume(scroll, segment, o.name).levels == vol.levels]
+            v["comparable"] = sorted(same, key=lambda n: n != v["source"])   # a cleaned scan blinks with its original
             v["depth"] = vol.depth
             try:
-                v["voxel_um"] = ex.voxel_um(v["name"])
+                v["voxel_um"] = v["voxel_um"] or ex.voxel_um(v["name"])
             except ValueError:
                 v["voxel_um"] = None
         return out
@@ -271,6 +273,7 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
         from ..catalog import scroll_volume_for
         from ..dicom import scroll_voxel_um
         from ..project3d import busy, export_dir, project_labels
+        volume = st.source(scroll, segment, volume)
         ls = st.labels(scroll, segment, volume)
         mesh, levels = st.deep(scroll, segment, volume)       # 409 with the reason when there is no mesh/volume
         sv = scroll_volume_for(st.catalog.list_volumes(scroll), volume)
@@ -291,7 +294,7 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
 
     def _ann_dir(scroll: str, segment: str, volume: str) -> Path:
         st.volume(scroll, segment, volume)  # 404 for anything that is not a real volume of the segment
-        return Path(settings.labels_dir) / scroll / segment / volume
+        return Path(settings.labels_dir) / scroll / segment / st.source(scroll, segment, volume)
 
     @app.get("/api/annotations/{scroll}/{segment}/{volume}")
     def get_annotations(scroll: str, segment: str, volume: str):

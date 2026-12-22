@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Callable
 
 import numpy as np
+from zarr.storage import LocalStore
 
 from ..cache import open_remote_store
 from ..catalog import Catalog, PredictionInfo, SegmentInfo
@@ -18,6 +19,7 @@ from ..labels import LabelStore
 from ..mirror import LabelMirror
 from ..runs import RunInfo, list_runs, run_prediction
 from ..predictions import PredictionOverlay
+from ..weave import local_volumes
 from .. import consensus as cs
 from ..textlines import LineModel, background_threshold, band_masks, find_lines, from_json, to_json
 from ..volume import TILE, SurfaceVolume
@@ -143,13 +145,21 @@ class AppState:
         info = self.catalog.describe(scroll, segment)
         if not info.volumes:
             raise NotFound(f"segment {scroll}/{segment} has no surface volumes")
+        names = {v.name for v in info.volumes}
+        info.volumes += [v for v in local_volumes(self.settings.volumes_dir, scroll, segment)
+                         if v.source in names and v.name not in names]
         if self.settings.drive_dir:   # maps from the user's own Colab runs, listed next to the published ones
             for r in self.runs():
-                for v in info.volumes:
+                for v in [v for v in info.volumes if not v.local]:
                     tif = run_prediction(self.settings.drive_dir, r.id, scroll, segment, v.name)
                     if tif:
                         info.predictions.append(PredictionInfo(f"mine-{r.id}", str(tif), v.name, local=tif))
         return info
+
+    def source(self, scroll: str, segment: str, volume: str) -> str:
+        """The published scan behind a volume: labels, notes, meshes and ink maps belong to that one."""
+        local = local_volumes(self.settings.volumes_dir, scroll, segment)
+        return next((v.source for v in local if v.name == volume and v.source), volume)
 
     def runs(self) -> list[RunInfo]:
         """Finished runs on the Drive folder, re-read at most every RUNS_TTL_S seconds."""
@@ -167,11 +177,14 @@ class AppState:
             v = next((v for v in info.volumes if v.name == volume), None)
             if v is None:
                 raise NotFound(f"volume {volume} not found in {scroll}/{segment}")
-            return SurfaceVolume.open(self.store_opener(self.settings, v.path))
+            return SurfaceVolume.open(LocalStore(v.local, read_only=True) if v.local
+                                      else self.store_opener(self.settings, v.path))
 
         return self._volumes.get_or_create((scroll, segment, volume), make)
 
     def prediction(self, scroll: str, segment: str, volume: str, pred: str) -> PredictionOverlay:
+        volume = self.source(scroll, segment, volume)
+
         def make():
             info = self.segment(scroll, segment)
             p = pick_prediction(info.predictions, pred, volume)
@@ -193,6 +206,7 @@ class AppState:
     def deep_reason(self, scroll: str, segment: str, volume: str) -> str | None:
         """Why the deep view is unavailable for this volume, or None if it is available."""
         from ..catalog import mesh_for, scroll_volume_for
+        volume = self.source(scroll, segment, volume)
         info = self.segment(scroll, segment)
         if not mesh_for(info, volume):
             return "this scan has no segment mesh"
@@ -207,6 +221,8 @@ class AppState:
 
     def deep(self, scroll: str, segment: str, volume: str):
         """(SurfaceMesh, scroll-volume levels) for reading along the segment surface."""
+        volume = self.source(scroll, segment, volume)
+
         def make():
             from ..catalog import load_tifxyz, mesh_for, scroll_volume_for
             from ..deep import SurfaceMesh
@@ -236,6 +252,7 @@ class AppState:
         The first build downloads every prediction and can take minutes. With wait=False (tile requests) an
         unbuilt model is started in the background and NotReady is raised at once, so tiles never queue on it.
         Builds of different segments never wait on each other."""
+        volume = self.source(scroll, segment, volume)
         key = (scroll, segment, volume)
         with self._lines.lock:
             hit = self._lines.d.get(key)
@@ -347,6 +364,8 @@ class AppState:
         return LineState(model, scale, mean, band, inter)
 
     def labels(self, scroll: str, segment: str, volume: str) -> LabelStore:
+        volume = self.source(scroll, segment, volume)
+
         def make():
             shape = self.volume(scroll, segment, volume).levels[0][1:]
             return LabelStore(self.settings.labels_dir, scroll, segment, volume, shape)

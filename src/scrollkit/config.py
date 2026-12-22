@@ -16,6 +16,7 @@ class Settings:
     cache_limit_bytes: int = 10 * GB
     bucket: str = DEFAULT_BUCKET
     drive_dir: Path | None = None   # shared Google Drive folder (labels mirror + Colab runs)
+    volumes_dir: Path | None = None   # scans made on this computer (scrollkit clean-weave)
 
     @classmethod
     def default(cls) -> "Settings":
@@ -25,4 +26,5 @@ class Settings:
         gb = float(os.environ.get("SCROLLKIT_CACHE_GB", "10"))
         drive = os.environ.get("SCROLLKIT_DRIVE_DIR")
         return cls(cache_dir=cache_dir, labels_dir=labels_dir, cache_limit_bytes=int(gb * GB),
-                   drive_dir=Path(drive) if drive else None)
+                   drive_dir=Path(drive) if drive else None,
+                   volumes_dir=Path(os.environ.get("SCROLLKIT_VOLUMES_DIR", home / "volumes")))

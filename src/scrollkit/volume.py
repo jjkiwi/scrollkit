@@ -11,8 +11,9 @@ Mode = Literal["single", "max", "mean"]
 
 
 class SurfaceVolume:
-    def __init__(self, arrays: list):
+    def __init__(self, arrays: list, white: bool = False):
         self._arrays = arrays
+        self.white = white   # a cleaned scan: 255 means "cut out", not "bright"
         self.levels: list[tuple[int, int, int]] = [tuple(int(s) for s in a.shape) for a in arrays]
         self.depth: int = self.levels[0][0]
 
@@ -29,7 +30,7 @@ class SurfaceVolume:
             lvl += 1
         if not arrays:
             raise ValueError("surface volume has no multiscale level '0'")
-        return cls(arrays)
+        return cls(arrays, bool(dict(g.attrs.get("scrollkit") or {}).get("white")))
 
     def read(self, level: int, z: slice, y: slice, x: slice) -> np.ndarray:
         """Read a box; parts outside the volume are returned as 0."""
@@ -61,6 +62,12 @@ def project(vol: SurfaceVolume, level: int, y0: int, x0: int, h: int, w: int,
         radius = 0
     z0, z1 = max(layer - radius, 0), min(layer + radius, vol.depth - 1) + 1
     box = vol.read(level, slice(z0, z1), slice(y0, y0 + h), slice(x0, x0 + w))
+    if vol.white and mode in ("max", "mean"):   # look through what was cut out; a hole in every layer is white
+        mark = (box > 0) & (box < 255)
+        n = mark.sum(axis=0)
+        kept = np.where(mark, box, 0)
+        img = kept.max(axis=0) if mode == "max" else np.round(kept.sum(axis=0) / np.maximum(n, 1))
+        return np.where(n > 0, img, box.max(axis=0)).astype(np.uint8)
     if mode == "max":
         return box.max(axis=0)
     if mode == "mean":
@@ -107,7 +114,7 @@ def render_tile(
         img = project(vol, level, y0, x0, TILE, TILE, layer, mode, radius)
     if lo == 0 and hi == 255:
         return img
-    return apply_window(img, lo, hi)
+    return np.where(vol.white & (img == 255), 255, apply_window(img, lo, hi)).astype(np.uint8)
 
 
 def layer_stats(vol: SurfaceVolume, layer: int) -> tuple[float, float]:

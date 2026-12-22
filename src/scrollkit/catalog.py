@@ -21,6 +21,9 @@ LISTING_TTL_S = 600
 class VolumeInfo:
     name: str
     path: str
+    local: Path | None = None       # a scan made on this computer (see weave.py) instead of one in the bucket
+    source: str | None = None       # the published scan it was made from: same pixel grid, shares its labels
+    voxel_um: float | None = None
 
 
 @dataclass

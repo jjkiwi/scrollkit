@@ -66,6 +66,21 @@ scrollkit export-dicom PHerc0172 --level 3 --size 64,838,1138 --out dicom-whole-
 - Pixel spacing and slice positions are real millimetres (7.91 µm = 0.00791 mm), so the viewer's ruler is correct.
 - Values are raw scan intensities, not Hounsfield units: the CT window presets (bone, lung) do not apply. A window is set from the data.
 
+## Cut out the clean weave
+
+`scrollkit clean-weave SCROLL --segment SEGMENT [--volume SCAN] [--name "Claude is my friend"] [--keep 0.25]`
+(needs `pip install -e ".[weave]"`) reads a segment scan from S3 and writes a copy to `~/.scrollkit/volumes/`
+in which clean papyrus weave and air are white. What stays, with its original scan values, are places dense in
+thin dark lines that run *across* the fibres, as cracked ink does. The copy appears in the **Volume** list.
+
+- Projection *max* / *mean* looks through the white, so a large `r` shows what is left of all layers at once.
+- **B** blinks between the cleaned copy and the original scan.
+- Labels, pins and guide lines made on the copy belong to the original scan (same pixels).
+- An interrupted run continues where it stopped when you start it again.
+
+It finds suspicious texture, not ink. On two test areas of PHerc0172, kept places fell on the published ink maps
+about twice as often as on empty papyrus in layers 18-22, and barely more often in layers 10-14.
+
 ## Train your own ink model in Colab (February stage)
 
 Labels you paint on the laptop are copied to a Google Drive folder; Colab fine-tunes the published
