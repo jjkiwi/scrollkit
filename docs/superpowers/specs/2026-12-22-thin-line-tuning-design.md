@@ -64,6 +64,37 @@ Runda, która nie spełnia któregokolwiek progu, dostaje w raporcie „nieprzyj
 Ograniczenia, które trafiają do raportu: PHerc0172 nie ma oficjalnych etykiet, a linie na w087 rysuje ta sama osoba, która widziała mapy
 modeli. Wynik mówi więc „zgodniej z okiem użytkownika”, a nie „udowodniono litery”. w081 leży obok w080, który modele znały.
 
+## Etap D, po dostrajaniu: koder 3D wstępnie uczony bez etykiet (DINO)
+
+Pytanie: czy sieć o innej budowie widzi tusz, który gubią wszystkie trzy obecne modele?
+
+**Skąd pomysł.** `reader-v3`, `reader-v4` i `argus-v3` to ta sama sieć (34,5 mln parametrów), a głębokością zajmuje się w niej tylko
+wejście 3D: 7 425 parametrów. Pomiar na 4 segmentach z oficjalnymi etykietami (PHerc0841 x3, PHerc0009B):
+- przy 10% fałszywego tuszu 9-35% prawdziwego tuszu gubią wszystkie trzy modele naraz;
+- ResNet3D organizatorów na skanie 2,4 µm ma średnią trafność (AP) 0,831, a średnia trzech 0,791. Budowa sieci i dokładność skanu są tu
+  pomieszane, a etykiety mogły powstać z pomocą podobnego modelu, więc to wskazówka, nie dowód;
+- mała sieć, która dostała średnią trzech map i surowe warstwy, nie poprawiła wyniku na żadnym z 3 fragmentów PHerc0841. Test był mały,
+  ale nie wspiera prostego powiększania wejścia 3D.
+
+**Porównanie.** Te same dane, etykiety, podział i ten sam czas GPU:
+1. obecna sieć (punkt odniesienia);
+2. sieć z koderem DINO organizatorów: `dinovol_8um_ps192_102126` (643 MB) albo `dinovol_ps8_9.6um_101626` (480 MB). Najpierw koder
+   zamrożony i uczony tylko dekoder.
+
+Każdy wariant liczymy z dwoma ziarnami losowymi, żeby odróżnić zysk od przypadku. Pliki pobierają się w Colabie, nie na laptop.
+
+**Próg przyjęcia (ustalony przed uczeniem).** Sieć DINO zostaje, jeśli dodana do średniej modeli:
+- podnosi średnią AP na 4 segmentach co najmniej o 0,01 przy obu ziarnach;
+- nie pogarsza żadnego segmentu o więcej niż 0,01;
+- przechodzi te same testy na zmyślanie co etap C (odwrócone warstwy, czysty papirus).
+
+Sama nie musi być lepsza od obecnej sieci: wystarczy, że myli się w innych miejscach.
+
+**Zanim zaczniemy:**
+- zgoda lub licencja: oba pliki DINO nie mają opisu ani licencji, trzeba zapytać organizatorów;
+- sprawdzić, na których zwojach uczono DINO. Jeśli na zwojach testowych, zapisujemy to w raporcie;
+- sprawdzić, czy plik wczytuje się kodem z villa (`pretrained_backbones`), i zmierzyć czas jednego kroku na GPU przed pełnym uczeniem.
+
 ## Czego nie robimy teraz
 
 - Uczenia od zera i większej sieci.
