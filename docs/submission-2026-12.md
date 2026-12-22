@@ -1,6 +1,6 @@
 # Progress Prize submission — December 2026: scrollkit
 
-**Repository:** https://github.com/REPLACE_ME/scrollkit (MIT)
+**Repository:** https://github.com/jjkiwi/scrollkit (MIT)
 **Category:** tooling / ink labeling
 
 ## What it is
@@ -20,7 +20,7 @@ The 2026 open-problems list says that full local copies of the data shut contrib
 
 ## How to try it
 
-`pip install git+https://github.com/REPLACE_ME/scrollkit && scrollkit serve`, or open the Colab notebook in `notebooks/`.
+`pip install git+https://github.com/jjkiwi/scrollkit && scrollkit serve`, or open the Colab notebook in `notebooks/`.
 
 ## Demo
 

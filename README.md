@@ -12,7 +12,7 @@ The 2026 open-problems list names two pain points: full local copies of the data
 ## Install & run
 
 ```bash
-pip install git+https://github.com/REPLACE_ME/scrollkit
+pip install git+https://github.com/jjkiwi/scrollkit
 scrollkit serve            # opens http://127.0.0.1:8765
 ```
 
