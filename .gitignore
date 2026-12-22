@@ -7,3 +7,7 @@ build/
 .pytest_cache/
 web/node_modules/
 .superpowers/
+
+# research data: Herculaneum ink masks are CC BY-NC 4.0, never publish them here
+research/letters/masks/
+research/letters/data/
