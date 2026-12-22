@@ -89,7 +89,7 @@ def test_preview_is_dark_ink_on_light_and_small(tmp_path):
 
 def test_result_file_names_are_the_ones_scrollkit_looks_for(tmp_path):
     from scrollkit.maps import local_maps, map_filename
-    fwd, rev = reader.output_paths(JOB, tmp_path)
+    fwd, rev = reader.output_paths(JOB, tmp_path, "reader-v4")
     for p in (fwd, rev):
         tifffile.imwrite(p, np.zeros((2, 2), np.uint8))
     assert fwd.name == map_filename("reader-v4", "S", "g", "v")
@@ -106,3 +106,36 @@ def test_notebook_code_parses_and_uses_names_that_exist():
     ast.parse(re.sub(r"(?m)^!.*$", "", src))
     used = set(re.findall(r"\breader\.(\w+)", src)) - {"git"}
     assert used and all(hasattr(reader, n) for n in used), used
+
+
+def _three_maps(out, job=JOB):
+    for i, m in enumerate(reader.MODELS):
+        for d, p in enumerate(reader.output_paths(job, out, m)):
+            a = np.full((6, 8), 90 + 30 * i + d, np.uint8)
+            a[0] = 0 if i == 1 else 50   # one model saw no papyrus in this row
+            tifffile.imwrite(p, a)
+
+
+def test_combined_map_is_the_plain_mean_of_all_models_per_direction(tmp_path):
+    _three_maps(tmp_path)
+    fwd, rev = reader.combine(JOB, tmp_path)
+    f, r = tifffile.imread(fwd), tifffile.imread(rev)
+    assert f.dtype == np.uint8 and (f[1:] == 120).all() and (r[1:] == 121).all()
+    assert (f[0] == 0).all()   # outside the papyrus stays empty instead of turning into faint ink
+    from scrollkit.maps import local_maps
+    assert {"mine-combined", "mine-combined-reverse"} <= {m.name for m in local_maps(tmp_path, "S", "g")}
+
+
+def test_combining_without_every_model_is_refused(tmp_path):
+    _three_maps(tmp_path)
+    reader.output_paths(JOB, tmp_path, "argus-v3")[1].unlink()
+    with pytest.raises(ValueError, match="argus-v3"):
+        reader.combine(JOB, tmp_path)
+
+
+def test_pack_holds_every_finished_map(tmp_path):
+    import zipfile
+    _three_maps(tmp_path)
+    reader.combine(JOB, tmp_path)
+    z = reader.pack([JOB, reader.SEEN], tmp_path, tmp_path / "o.zip")
+    assert len(zipfile.ZipFile(z).namelist()) == 8

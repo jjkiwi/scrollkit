@@ -102,13 +102,17 @@ Every round starts from the base weights with all labels so far and gets its own
 `runs/NNNN-YYYYMMDD-HHMM/` (`run.json`, `checkpoint.ckpt`, per-scan `prediction.tif` and `uncertain.json`,
 `heldout.json`). Nothing is overwritten.
 
-## Running reader-v4 in Colab
+## Running community ink models in Colab
 
-`notebooks/reader_v4_colab.ipynb` runs the community model [reader-v4](https://github.com/DomRusso2/reader-v4) (MIT)
-through the organizers' inference command. It first reproduces a published map on PHerc0009B as a control, then
-reads PHerc0172 w081 (never in the model's training data) and w062 (a training segment, so not independent evidence).
-Unzip the result into `~/.scrollkit/maps`; the maps appear in the prediction list as `mine-reader-v4`.
-Any map named `<name>__<scroll>__<segment>__<volume>.tif` in that folder is listed the same way.
+`notebooks/reader_v4_colab.ipynb` runs reader-v4, reader-v3 (DomRusso2) and argus-v3 (ruiconte), all MIT, through the
+organizers' inference command and averages their maps. On four segments with official ink labels that none of them
+trained on (PHerc0841 x3, PHerc0009B x1) the average precision was 0.792 for the mean, 0.780 for argus-v3, 0.776 for
+reader-v3 and 0.751 for reader-v4. Four segments are few: the lead over argus-v3 is small.
+
+The notebook first reproduces each model's published map on PHerc0009B as a control, then reads PHerc0172 w081 (not in
+the training data) and w062 (a training segment, so not independent evidence). Unzip the result into
+`~/.scrollkit/maps`; the maps appear in the prediction list as `mine-combined`, `mine-reader-v4` and so on. Any map
+named `<name>__<scroll>__<segment>__<volume>.tif` in that folder is listed the same way.
 
 ## Limits (December release)
 

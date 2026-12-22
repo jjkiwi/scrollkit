@@ -1,7 +1,9 @@
-"""Run the community ink model reader-v4 on segment scans (called from notebooks/reader_v4_colab.ipynb).
+"""Run three community ink models on segment scans and average their maps (notebooks/reader_v4_colab.ipynb).
 
-The model runs through the organizers' own inference command in a separate Python environment, because
-that code needs zarr 2 and scrollkit needs zarr 3. Model: github.com/DomRusso2/reader-v4 (MIT).
+The models run through the organizers' own inference command in a separate Python environment, because
+that code needs zarr 2 and scrollkit needs zarr 3. Models (all MIT, same network): reader-v3 and reader-v4 by
+DomRusso2, argus-v3 by ruiconte. On four segments with official ink labels that none of them trained on, the plain
+mean of the three maps scored AP 0.792, against 0.780 for the best single model (argus-v3) and 0.751 for reader-v4.
 """
 from __future__ import annotations
 
@@ -23,9 +25,17 @@ from .maps import map_filename
 
 BUCKET = "vesuvius-challenge-open-data"
 VILLA_SHA = "47a9c37f6f8e99afdab47bb46ad425aa726f5dc0"   # branch merge-ink-pipelines, 2026-10-21
-MODEL_URL = ("https://huggingface.co/domenicor046/reader-v4/resolve/"
-             "56c942feb458384fc0c7848934f67f3c6d393aaf/reader-v4.pth")
-MODEL_SHA256 = "d3bf96b910916d0a9653aaaf11d6033cbc17b3db32c0130a56084917fab8fecb"
+HF = "https://huggingface.co"
+# name -> (file at a fixed version, sha256). The files were inspected: plain weights, no code in them.
+MODELS = {
+    "reader-v4": (f"{HF}/domenicor046/reader-v4/resolve/56c942feb458384fc0c7848934f67f3c6d393aaf/reader-v4.pth",
+                  "d3bf96b910916d0a9653aaaf11d6033cbc17b3db32c0130a56084917fab8fecb"),
+    "argus-v3": (f"{HF}/ruiconte/argus-v3/resolve/dc8eaad65adda3722a8c57d93fb5cb98811e845b/argus-v3.pth",
+                 "2d887d2bffaadcefae1507bea269e04e1e79c47a6320cce6071d701b4089bbe3"),
+    "reader-v3": (f"{HF}/domenicor046/reader-v3/resolve/aee1d64bced4eb35546348f3d276b9e2a0b99c46/reader-v3.pth",
+                  "ea405417450abd8ace1b8ff79ebce3adb646c5e48ab95da46844d77efe984d8a"),
+}
+COMBINED = "combined"
 PACKAGES = ["torch==2.10.0", "torchvision==0.25.0", "timm==1.0.25", "numpy==2.2.0", "zarr==2.18.7",
             "numcodecs==0.15.1", "tifffile==2026.12.12", "imagecodecs==2026.11.11", "tqdm==4.70.2",
             "fsspec==2026.9.0", "pyyaml==6.0.5", "requests==2.34.2", "pynrrd==1.1.4", "pillow==12.1.1",
@@ -43,10 +53,10 @@ class Job:
         return f"{self.scroll}/{self.segment}/{self.volume}"
 
 
-# A published reader-v4 map exists here and the model never trained on it: our run must reproduce that map.
+# Published maps of all three models exist here and none trained on it: our runs must reproduce those maps.
 CONTROL = Job("PHerc0009B", "20250919125754-auto_grown_20250919055754487_inp_hr",
               "8.64um-1.2m-116keV-volume-20250521125136")
-# PHerc0172, not among the model's training segments: shows what it does on this scroll by itself.
+# PHerc0172, not among the models' training segments: shows what they do on this scroll by themselves.
 UNSEEN = Job("PHerc0172", "20251114202035-w081_20251114202035261_flatboi", "7.91um-53keV-volume-20241024131838")
 # PHerc0172 w062 WAS a training segment, with the blurry published map as its answer key.
 SEEN = Job("PHerc0172", "20250917143559-w062_20250917143559205_flatboi", "7.91um-53keV-volume-20241024131838")
@@ -102,7 +112,7 @@ def env_python(work: Path) -> Path:
 
 
 def setup(work: Path) -> None:
-    """Organizers' code (fixed version), its libraries in their own environment, and the checked model file."""
+    """Organizers' code (fixed version), its libraries in their own environment, and the checked model files."""
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
     villa = work / "villa"
@@ -120,20 +130,21 @@ def setup(work: Path) -> None:
     if not env_python(work).is_file():
         sh(*uv, "venv", "-q", "--python", "3.12", work / "env")
     sh(*uv, "pip", "install", "-q", "--python", env_python(work), *PACKAGES)
-    model = work / "reader-v4.pth"
-    if not model.is_file():
-        part = model.with_suffix(".part")
-        urllib.request.urlretrieve(MODEL_URL, part)
-        part.replace(model)
-    check_sha256(model, MODEL_SHA256)
+    for name, (url, sha) in MODELS.items():
+        model = work / f"{name}.pth"
+        if not model.is_file():
+            part = model.with_suffix(".part")
+            urllib.request.urlretrieve(url, part)
+            part.replace(model)
+        check_sha256(model, sha)
     print("ready")
 
 
 # ----- run -----
-def output_paths(job: Job, out: Path) -> tuple[Path, Path]:
+def output_paths(job: Job, out: Path, model: str) -> tuple[Path, Path]:
     """(layers read forward, layers read in reverse)"""
     return tuple(Path(out) / map_filename(n, job.scroll, job.segment, job.volume)
-                 for n in ("reader-v4", "reader-v4-reverse"))
+                 for n in (model, f"{model}-reverse"))
 
 
 def check_log(log: str) -> None:
@@ -143,20 +154,20 @@ def check_log(log: str) -> None:
                            + (m.group(0) if m else "no loading message in the log"))
 
 
-def run_model(scan: Path, job: Job, work: Path, out: Path, model: Path | None = None, batch: int = 4,
+def run_model(scan: Path, job: Job, work: Path, out: Path, model: str = "reader-v4", batch: int = 4,
               workers: int | None = None) -> tuple[Path, Path]:
     """Both reading directions; finished maps are not computed again."""
     work, out = Path(work), Path(out)
-    fwd, rev = output_paths(job, out)
+    fwd, rev = output_paths(job, out, model)
     if fwd.is_file() and rev.is_file():
-        print(f"{job}: already done")
+        print(f"{model} on {job}: already done")
         return fwd, rev
     out.mkdir(parents=True, exist_ok=True)
     tmp = work / "running.tif"
     villa = work / "villa"
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(villa / "ink-detection"), str(villa / "vesuvius" / "src")]),
            "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
-    cmd = [env_python(work), "-m", "koine_machines.inference.infer", scan, model or work / "reader-v4.pth", tmp,
+    cmd = [env_python(work), "-m", "koine_machines.inference.infer", scan, work / f"{model}.pth", tmp,
            "--overlap", "0.5", "--blend-mode", "hann", "--direction", "both", "--no-compile",
            "--batch-size", batch, "--num-workers", (os.cpu_count() or 2) if workers is None else workers]
     log = []
@@ -173,6 +184,24 @@ def run_model(scan: Path, job: Job, work: Path, out: Path, model: Path | None = 
     tmp.with_name("running_reverse.tif").replace(rev)
     tmp.replace(fwd)
     return fwd, rev
+
+
+def combine(job: Job, out: Path) -> tuple[Path, Path]:
+    """Plain mean of all models' maps, for each reading direction."""
+    result = output_paths(job, out, COMBINED)
+    parts = {m: output_paths(job, out, m) for m in MODELS}
+    missing = [m for m, ps in parts.items() if not all(p.is_file() for p in ps)]
+    if missing:
+        raise ValueError(f"{job}: no finished map from {', '.join(missing)}; run the cell again")
+    for k, target in enumerate(result):
+        total = papyrus = None
+        for ps in parts.values():
+            a = tifffile.imread(ps[k])
+            total = a.astype(np.uint16) if total is None else total + a
+            papyrus = a > 0 if papyrus is None else papyrus & (a > 0)
+        mean = ((total + len(parts) // 2) // len(parts)).astype(np.uint8)
+        tifffile.imwrite(target, np.where(papyrus, mean, 0).astype(np.uint8), tile=(256, 256), compression="zlib")
+    return result
 
 
 # ----- look at the result -----
@@ -205,13 +234,13 @@ def agreement(a: Path, b: Path) -> float:
     return float(np.corrcoef(x[on], y[on])[0, 1])
 
 
-def fetch_published(job: Job, dest: Path, fs=None, bucket: str = BUCKET) -> Path:
-    """The published reader-v4 map of a scan."""
+def fetch_published(job: Job, dest: Path, model: str = "reader-v4", fs=None, bucket: str = BUCKET) -> Path:
+    """A model's published map of a scan."""
     fs = fs or _s3()
-    hits = [k for k in fs.glob(f"{bucket}/{job.scroll}/segments/{job.segment}/ink-detection/*reader-v4*.tif")
+    hits = [k for k in fs.glob(f"{bucket}/{job.scroll}/segments/{job.segment}/ink-detection/*{model}*.tif")
             if job.volume in k]
     if not hits:
-        raise ValueError(f"no published reader-v4 map for {job}")
+        raise ValueError(f"no published {model} map for {job}")
     out = Path(dest) / "published" / hits[0].replace("\\", "/").rsplit("/", 1)[1]
     if not out.is_file():
         out.parent.mkdir(parents=True, exist_ok=True)
@@ -224,6 +253,6 @@ def fetch_published(job: Job, dest: Path, fs=None, bucket: str = BUCKET) -> Path
 def pack(jobs: list[Job], out: Path, zip_path: Path) -> Path:
     """All finished maps in one ZIP, to unpack into ~/.scrollkit/maps on the laptop."""
     with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as z:
-        for p in [p for j in jobs for p in output_paths(j, out) if p.is_file()]:
+        for p in [p for j in jobs for m in (*MODELS, COMBINED) for p in output_paths(j, out, m) if p.is_file()]:
             z.write(p, p.name)
     return Path(zip_path)
