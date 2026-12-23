@@ -25,6 +25,18 @@ def test_evicts_least_recently_used(tmp_path):
     assert c.used_bytes() <= 300
 
 
+def test_uses_within_one_clock_tick_keep_their_order(tmp_path, monkeypatch):
+    """The Windows clock may stand still for 16 ms; the least recently used entry must go all the same."""
+    monkeypatch.setattr("scrollkit.cache.time.time", lambda: 1000.0)
+    c = DiskLRU(tmp_path, 300)
+    for k in "zyx":
+        c.put(k, bytes(100))
+    c.touch("z")
+    c.get("y")
+    c.put("d", bytes(100))
+    assert c.get("x") is None and c.get("z") is not None
+
+
 def test_item_larger_than_limit_not_stored(tmp_path):
     c = DiskLRU(tmp_path, 300)
     c.put("big", bytes(400))

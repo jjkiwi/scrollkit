@@ -33,6 +33,12 @@ class DiskLRU:
             "CREATE TABLE IF NOT EXISTS entries (key TEXT PRIMARY KEY, path TEXT, size INTEGER, last_access REAL)"
         )
         self._db.commit()
+        self._last = 0.0
+
+    def _now(self) -> float:
+        """The time, but never the same twice: the order of uses must survive a coarse clock."""
+        self._last = max(time.time(), self._last + 1e-6)
+        return self._last
 
     def _blob_path(self, key: str) -> Path:
         return self.blobs / hashlib.sha1(key.encode()).hexdigest()
@@ -48,7 +54,7 @@ class DiskLRU:
                 self._db.execute("DELETE FROM entries WHERE key=?", (key,))
                 self._db.commit()
                 return None
-            self._db.execute("UPDATE entries SET last_access=? WHERE key=?", (time.time(), key))
+            self._db.execute("UPDATE entries SET last_access=? WHERE key=?", (self._now(), key))
             self._db.commit()
             return data
 
@@ -64,7 +70,7 @@ class DiskLRU:
             tmp.write_bytes(data)
             os.replace(tmp, path)
             self._db.execute(
-                "INSERT OR REPLACE INTO entries VALUES (?,?,?,?)", (key, str(path), size, time.time())
+                "INSERT OR REPLACE INTO entries VALUES (?,?,?,?)", (key, str(path), size, self._now())
             )
             self._db.commit()
 
@@ -78,14 +84,14 @@ class DiskLRU:
             self._db.execute("DELETE FROM entries WHERE key=?", (key,))
             self._make_room(size)
             self._db.execute(
-                "INSERT OR REPLACE INTO entries VALUES (?,?,?,?)", (key, str(path), int(size), time.time())
+                "INSERT OR REPLACE INTO entries VALUES (?,?,?,?)", (key, str(path), int(size), self._now())
             )
             self._db.commit()
         return True
 
     def touch(self, key: str) -> bool:
         with self._lock:
-            cur = self._db.execute("UPDATE entries SET last_access=? WHERE key=?", (time.time(), key))
+            cur = self._db.execute("UPDATE entries SET last_access=? WHERE key=?", (self._now(), key))
             self._db.commit()
             return cur.rowcount > 0
 
