@@ -2,8 +2,9 @@ import { resultStillCurrent } from "./stale";
 import { paintBlockReason, strokeLayer } from "./deepview";
 import { drawProbe, layerAtX, type Geometry, type ProbeResult } from "./probe";
 import "./style.css";
-import { api, HttpError, segBase, type SegmentInfo, type VolumeInfo } from "./api";
+import { api, HttpError, segBase, type Annotations, type SegmentInfo, type VolumeInfo } from "./api";
 import { Aids } from "./aids";
+import { AidStore } from "./aidstore";
 import { voxelFromName } from "./aidsmath";
 import { Brush } from "./brush";
 import { Panel } from "./panel";
@@ -31,15 +32,28 @@ const brush = new Brush($("viewer"), $("brushCanvas") as HTMLCanvasElement, view
   } catch (e) { status("Stroke failed: " + (e as Error).message); }
 }, () => paintBlockReason(panel.state.view.deep), (why) => status(why));
 
+const store = new AidStore(api);
+
+function showAids(doc: Annotations): void {
+  aids.setDoc(doc, aids.voxelUm);
+  panel.setPins(aids.doc.pins);
+  panel.setAutoNotink(!!aids.doc.auto_notink);
+}
+
 const aids = new Aids($("viewer"), $("aidsCanvas") as HTMLCanvasElement, viewer, async (doc) => {
   if (!vol) return;
   panel.setPins(doc.pins);
-  try { await api.saveAnnotations(base, doc); panel.aidsMessage(""); }
+  const startedFor = base;
+  try {
+    const saved = await store.save(startedFor, doc);
+    if (!resultStillCurrent(startedFor, base)) return;   // user switched segment meanwhile
+    showAids(saved);                                     // with what other tabs changed
+    panel.aidsMessage("");
+  }
   catch (e) {
-    const msg = (e as Error).message;
-    panel.aidsMessage(e instanceof HttpError && e.status === 404
+    panel.aidsMessage(e instanceof HttpError && (e.status === 404 || e.status === 405)
       ? "Not saved: the scrollkit server is out of date. Stop it (Ctrl+C) and run `scrollkit serve` again."
-      : "Saving aids failed: " + msg);
+      : `Not saved: ${(e as Error).message}. Trying again with your next change; do not close this page.`);
   }
 }, () => panel.state.view.layer, () => panel.state.view.deep);
 
@@ -169,25 +183,27 @@ async function chooseVolume(name: string, layer?: number, at?: { x: number; y: n
   const virtual = seg.virtual_predictions ?? [];
   panel.setPredictions(preds, virtual.includes("@agree") ? "@agree" : preferred, virtual);
   status("");
-  aids.setDoc({ stamps: [], lines: [], pins: [] }, null);
-  panel.setPins([]);
+  aids.setDoc(store.known(base), null);   // never an empty document: saving it would read as "delete all"
+  panel.setPins(aids.doc.pins);
   const other = vol.comparable?.[0] ?? null;
   panel.setComparable(other);
   panel.setDeep(!!vol.deep, vol.deep_reason);
   await viewer.open(base, vol, panel.state.view, panel.state.pred);
   await viewer.setOther(other ? { base: segBase(seg.scroll, seg.segment, other), name: other } : null);
   const voxelUm = vol.voxel_um ?? voxelFromName(vol.name);
-  aids.setDoc({ stamps: [], lines: [], pins: [] }, voxelUm);
+  aids.setDoc(aids.doc, voxelUm);
   aids.bands = null;
   panel.linesMessage("");
   panel.setLinesAvailable(preds.length > 0);
   selectedRun = null;
   refreshModel();
   try {
-    aids.setDoc(await api.annotations(base), voxelUm);
-    panel.setPins(aids.doc.pins);
-    panel.setAutoNotink(!!aids.doc.auto_notink);
+    const startedFor = base;
+    const doc = await store.load(startedFor);
+    if (!resultStillCurrent(startedFor, base)) return;
+    showAids(doc);
     panel.aidsMessage("");
+    await aids.save();   // whatever could not be saved on an earlier visit; usually nothing
   }
   catch (e) {
     const msg = (e as Error).message;

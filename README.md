@@ -53,7 +53,7 @@ The same settings can come from the environment variables `SCROLLKIT_CACHE_GB`, 
 | Read from 3D scan, offset | Reads the scroll's 3D scan along the segment surface, ±60 voxels (±0.5 mm), beyond the 33 layers, so you can look at the neighbouring wrap. Offset k looks like layer 16 + k. |
 | `M` mirror | Mirrors the view left-right, to read ink that was offset (mirror-imaged) onto the neighbouring wrap. Brush and aids follow the mirror. |
 
-Labels are saved after every stroke to `<labels-dir>/<scroll>/<segment>/<volume>/`. Reading aids (templates, lines, place pins) go to `annotations.json` in the same folder; they are never part of the exported labels. A scale bar in the corner shows real millimetres. The selected segment, layer and view are kept in the URL, so a reload brings you back to the same spot.
+Labels are saved after every stroke to `<labels-dir>/<scroll>/<segment>/<volume>/`. Reading aids (templates, lines, place pins) go to `annotations.json` in the same folder; they are never part of the exported labels. The same segment can be open in several tabs: each tab saves only what was added or deleted in it, so none overwrites another. A scale bar in the corner shows real millimetres. The selected segment, layer and view are kept in the URL, so a reload brings you back to the same spot.
 
 ## Open the CT scan in a DICOM viewer
 

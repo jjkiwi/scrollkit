@@ -9,7 +9,8 @@ const COLOR = "rgba(0,220,255,0.95)";
 const PIN = "rgba(255,210,0,0.95)";
 const PLACE = "rgba(255,90,40,0.95)";
 let seq = 0;
-const newId = () => `${Date.now().toString(36)}${(seq++).toString(36)}`;
+/** The random part keeps ids of two browser tabs apart. */
+const newId = () => `${Date.now().toString(36)}${(seq++).toString(36)}${Math.random().toString(36).slice(2, 8)}`;
 
 /**
  * Reading aids drawn over the scan: a letter template at real size under the cursor (tool "letter"),
@@ -65,7 +66,9 @@ export class Aids {
     this.draw();
   }
 
-  private commit(): void { this.draw(); this.onChange(this.doc).catch(() => undefined); }
+  private commit(): void { this.draw(); this.save().catch(() => undefined); }
+
+  save(): Promise<void> { return this.onChange(this.doc); }
 
   private down(e: PointerEvent): void {
     if (e.button !== 0 || !this.active()) return;
@@ -119,6 +122,7 @@ export class Aids {
     const id = nearestAid(this.doc, x, y, 12 * this.viewer.imagePxPerScreenPx());
     if (!id) return;
     this.doc = {
+      ...this.doc,
       stamps: this.doc.stamps.filter((s) => s.id !== id),
       lines: this.doc.lines.filter((l) => l.id !== id),
       pins: this.doc.pins.filter((q) => q.id !== id),

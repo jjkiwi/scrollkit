@@ -302,8 +302,17 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
 
     @app.put("/api/annotations/{scroll}/{segment}/{volume}")
     def put_annotations(scroll: str, segment: str, volume: str, body: ann.Annotations):
-        ann.save(_ann_dir(scroll, segment, volume), body)
+        """Whole document, as pages from before PATCH send it: accepted only where nothing is saved yet."""
+        try:
+            ann.create(_ann_dir(scroll, segment, volume), body)
+        except ann.AlreadyExists as e:
+            raise Conflict("this browser tab is out of date. Reload the page (Ctrl+F5), "
+                           "then make the last change again.") from e
         return {"ok": True}
+
+    @app.patch("/api/annotations/{scroll}/{segment}/{volume}")
+    def edit_annotations(scroll: str, segment: str, volume: str, body: ann.Edit):
+        return ann.edit(_ann_dir(scroll, segment, volume), body).model_dump(exclude_none=True)
 
     @app.get("/api/cache")
     def cache():

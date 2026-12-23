@@ -6,6 +6,8 @@ export interface Stamp { id: string; x: number; y: number; letter: string; heigh
 export interface GuideLine { id: string; x0: number; y0: number; x1: number; y1: number; }
 export interface Pin { id: string; x: number; y: number; layer: number; note: string; offset?: number | null; }
 export interface Annotations { stamps: Stamp[]; lines: GuideLine[]; pins: Pin[]; auto_notink?: boolean; }
+/** One tab's changes: items added (or replaced, by id) and ids deleted; fields left out stay as they are. */
+export interface AnnotationsEdit { stamps?: Stamp[]; lines?: GuideLine[]; pins?: Pin[]; delete?: string[]; auto_notink?: boolean; }
 /** Text lines found from prediction density; all values in level-0 image px. */
 export interface LineModelJson { period: number; half: number; scale: number; lines: [number, number][][]; }
 export type BBox = [number, number, number, number] | null;
@@ -41,10 +43,10 @@ export const api = {
   runs: (base: string) => fetch(`api/runs/${base}`).then((r) => json<{ runs: import("./model").RunSummary[] }>(r)),
   driveStatus: () => fetch("api/drive/status").then((r) => json<import("./model").DriveStatus>(r)),
   annotations: (base: string) => fetch(`api/annotations/${base}`).then((r) => json<Annotations>(r)),
-  saveAnnotations: (base: string, doc: Annotations) =>
+  editAnnotations: (base: string, edit: AnnotationsEdit) =>
     fetch(`api/annotations/${base}`, {
-      method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(doc),
-    }).then((r) => json<{ ok: boolean }>(r)),
+      method: "PATCH", headers: { "Content-Type": "application/json" }, body: JSON.stringify(edit),
+    }).then((r) => json<Annotations>(r)),
   exportLabels: (base: string, format: "official" | "png") =>
     fetch(`api/labels/${base}/export`, {
       method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ format }),

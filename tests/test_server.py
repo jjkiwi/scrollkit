@@ -175,7 +175,76 @@ def test_annotations_written_before_pins_existed_still_load(client, tmp_path):
     assert client.get(ANN).json()["pins"] == []
 
 
+def _pin(i, **kw):
+    return {"id": i, "x": 1, "y": 2, "layer": 3, "note": "", **kw}
+
+
+def test_two_tabs_adding_different_pins_keep_both(client):
+    client.patch(ANN, json={"pins": [_pin("a")]})
+    r = client.patch(ANN, json={"pins": [_pin("b")]})     # this tab has never heard of "a"
+    assert r.status_code == 200
+    assert [p["id"] for p in r.json()["pins"]] == ["a", "b"]
+    assert client.get(ANN).json() == r.json()
+
+
+def test_outdated_client_cannot_overwrite_aids(client):
+    """A browser tab from before this change sends its whole (old) document."""
+    old = client.get(ANN).json()
+    client.patch(ANN, json={"pins": [_pin(f"p{i}") for i in range(13)]})
+    r = client.put(ANN, json=dict(old, pins=[_pin("mine")]))
+    assert r.status_code == 409 and "reload" in r.json()["detail"].lower()
+    assert len(client.get(ANN).json()["pins"]) == 13
+    client.patch(ANN, json={"delete": [f"p{i}" for i in range(13)]})
+    assert client.put(ANN, json=DOC).status_code == 409   # nor bring back what another tab deleted
+    assert client.get(ANN).json()["pins"] == []
+
+
+def test_annotations_edit_deletes_by_id_and_keeps_the_rest(client):
+    client.put(ANN, json=DOC)
+    client.patch(ANN, json={"auto_notink": True})
+    doc = client.patch(ANN, json={"delete": ["s1", "l1", "gone already"]}).json()
+    assert doc == {"stamps": [], "lines": [], "pins": DOC["pins"], "auto_notink": True}
+    doc = client.patch(ANN, json={"pins": [dict(DOC["pins"][0], note="moved")]}).json()
+    assert [p["note"] for p in doc["pins"]] == ["moved"]   # same id: replaced, not doubled
+
+
+def test_annotations_edit_rejects_bad_input_and_changes_nothing(client):
+    client.patch(ANN, json={"pins": [_pin("a")]})
+    assert client.patch(ANN, json={"pins": [_pin("b", layer=-1)]}).status_code == 422
+    assert client.patch(ANN, json={"remove": ["a"]}).status_code == 422       # a misspelt request is not a no-op
+    lines = [dict(DOC["lines"][0], id=f"l{i}") for i in range(5000)]
+    assert client.patch(ANN, json={"lines": lines}).status_code == 200
+    r = client.patch(ANN, json={"lines": [dict(DOC["lines"][0], id="one more")]})
+    assert r.status_code == 422 and "5000" in r.json()["detail"]
+    doc = client.get(ANN).json()
+    assert len(doc["pins"]) == 1 and len(doc["lines"]) == 5000
+
+
+def test_annotations_edited_at_the_same_time_all_survive(client):
+    from concurrent.futures import ThreadPoolExecutor
+    with ThreadPoolExecutor(8) as ex:
+        codes = list(ex.map(lambda i: client.patch(ANN, json={"pins": [_pin(f"p{i}")]}).status_code, range(40)))
+    assert codes == [200] * 40
+    assert {p["id"] for p in client.get(ANN).json()["pins"]} == {f"p{i}" for i in range(40)}
+
+
+def test_annotations_file_survives_a_failed_write(client, tmp_path, monkeypatch):
+    from scrollkit import annotations as ann
+    client.patch(ANN, json={"pins": [_pin("a")]})
+
+    def broken(*_):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(ann.os, "replace", broken)
+    with pytest.raises(OSError):
+        client.patch(ANN, json={"pins": [_pin("b")]})
+    monkeypatch.undo()
+    assert [p["id"] for p in client.get(ANN).json()["pins"]] == ["a"]
+    assert [f.name for f in (tmp_path / "labels" / "S" / "seg" / VOL).iterdir()] == ["annotations.json"]
+
+
 def test_annotations_unknown_volume_404(client):
+    assert client.patch("/api/annotations/S/seg/nope", json={}).status_code == 404
     assert client.get("/api/annotations/S/seg/nope").status_code == 404
     assert client.put("/api/annotations/S/seg/nope", json=DOC).status_code == 404
 
@@ -329,23 +398,22 @@ def test_deep_view_without_mesh_is_409_with_reason(client):
 def test_tiles_do_not_wait_for_a_line_model_being_built(lines_client, monkeypatch):
     """Review #2: tile requests must not block on the (slow) first build of the line model."""
     import threading
-    import time
 
     from scrollkit.server import state as state_mod
     c, _ = lines_client
-    gate = threading.Event()
+    gate, built = threading.Event(), []
     slow = state_mod.find_lines
 
     def blocked(*a, **k):
-        gate.wait(10)
+        gate.wait(60)
+        built.append(1)
         return slow(*a, **k)
     monkeypatch.setattr(state_mod, "find_lines", blocked)
-    t0 = time.monotonic()
     r = c.get(f"{BASE}/0/1/1.webp?layer=5&fiber=60&fibermode=learned")
     assert r.status_code == 200 and r.headers["x-fiber-mode"] == "axes"
     r = c.get(f"/api/tiles/pred/S/seg/{VOL}/@lines/0/0/0.png?q=0.98")
     assert r.status_code == 503 and r.headers.get("cache-control") == "no-store"
-    assert time.monotonic() - t0 < 3
+    assert not built               # both answers came while the build was still held up
     gate.set()
     assert c.get(f"/api/textlines/S/seg/{VOL}").status_code == 200
     r = c.get(f"{BASE}/0/1/1.webp?layer=5&fiber=60&fibermode=learned")

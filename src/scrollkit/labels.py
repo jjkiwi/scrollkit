@@ -5,7 +5,6 @@ import datetime as _dt
 import itertools
 import json
 import threading
-import time
 from collections import deque
 from dataclasses import dataclass
 from pathlib import Path
@@ -16,6 +15,7 @@ import zarr
 from zarr.storage import LocalStore
 
 from . import __version__
+from .files import replace_file
 from .volume import TILE
 
 UNDO_DEPTH = 50
@@ -159,14 +159,7 @@ class LabelStore:
     def _save_meta(self) -> None:
         tmp = self._meta_path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.meta, indent=1))
-        for attempt in range(20):   # Windows refuses the replace while another process (Drive mirror) reads the file
-            try:
-                tmp.replace(self._meta_path)
-                return
-            except PermissionError:
-                if attempt == 19:
-                    raise
-                time.sleep(0.05)
+        replace_file(tmp, self._meta_path)   # the Drive mirror may be reading it
 
 
 def _brush_mask(pts: np.ndarray, r: float, y0: int, x0: int, y1: int, x1: int) -> np.ndarray:
