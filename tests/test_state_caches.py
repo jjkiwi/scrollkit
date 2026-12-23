@@ -22,6 +22,45 @@ def test_lru_builds_each_key_once_under_concurrency():
     assert len(calls) == 1 and len({id(o) for o in out}) == 1
 
 
+def test_lru_stores_the_object_before_letting_waiters_go():
+    """The builder used to release the key first and store the object later: a thread in between built it again."""
+    lru, calls = _LRU(4), []
+    built, second_done = threading.Event(), threading.Event()
+
+    class Gate:
+        """The cache's lock; stops the builder whenever it comes back for the lock after giving up the key."""
+        lock = threading.Lock()
+
+        def __enter__(self):
+            if threading.current_thread().name == "builder" and calls and "k" not in lru._making:
+                built.set()
+                second_done.wait(30)
+            self.lock.acquire()
+
+        def __exit__(self, *_):
+            self.lock.release()
+
+    lru.lock = Gate()
+
+    def make():
+        calls.append(1)
+        return object()
+
+    out = []
+
+    def first():
+        out.append(lru.get_or_create("k", make))
+        built.set()
+
+    t = threading.Thread(target=first, name="builder")
+    t.start()
+    assert built.wait(30)
+    out.append(lru.get_or_create("k", make))
+    second_done.set()
+    t.join()
+    assert len(calls) == 1 and out[0] is out[1]
+
+
 def test_line_state_keeps_few_compact_thresholds():
     mean = np.random.default_rng(0).integers(0, 255, (300, 300)).astype(np.uint8)
     inter = np.ones_like(mean, bool)

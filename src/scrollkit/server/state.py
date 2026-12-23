@@ -109,15 +109,16 @@ class _LRU:
                     return self.d[key]
             try:
                 obj = make()
-            finally:
+            except BaseException:
                 with self.lock:
                     self._making.pop(key, None)
-        with self.lock:
-            obj = self.d.setdefault(key, obj)
-            self.d.move_to_end(key)
-            while len(self.d) > self.n:
-                self.d.popitem(last=False)
-            return obj
+                raise
+            with self.lock:   # store and give up the key in one step, or a waiting thread would build it again
+                self._making.pop(key, None)
+                self.d[key] = obj
+                while len(self.d) > self.n:
+                    self.d.popitem(last=False)
+                return obj
 
 
 class AppState:

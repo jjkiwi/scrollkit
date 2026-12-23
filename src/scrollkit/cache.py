@@ -89,6 +89,11 @@ class DiskLRU:
             self._db.commit()
             return cur.rowcount > 0
 
+    def remove(self, key: str) -> None:
+        with self._lock:
+            self._remove(key)
+            self._db.commit()
+
     def used_bytes(self) -> int:
         with self._lock:
             return int(self._db.execute("SELECT COALESCE(SUM(size),0) FROM entries").fetchone()[0])
@@ -116,6 +121,7 @@ class DiskLRU:
 def _delete_path(p: Path) -> None:
     try:
         if p.is_dir():
+            (p / "DONE").unlink(missing_ok=True)   # first, so a half-deleted map never looks complete
             shutil.rmtree(p, ignore_errors=True)
         else:
             p.unlink(missing_ok=True)

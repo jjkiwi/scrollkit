@@ -20,12 +20,14 @@ from .volume import TILE
 STRIP = 4096
 MAX_LEVEL = 5
 TOUCH_INTERVAL_S = 30  # how often viewing an overlay refreshes its place in the LRU cache
+READ_ATTEMPTS = 5
 INK_RGB = (255, 200, 0)
 _locks: dict[str, threading.Lock] = {}
 _locks_guard = threading.Lock()
 
 
 def _lock_for(key: str) -> threading.Lock:
+    """One lock per converted map, shared by every overlay that shows it: a map is read or rebuilt, never both."""
     with _locks_guard:
         return _locks.setdefault(key, threading.Lock())
 
@@ -94,56 +96,70 @@ class PredictionOverlay:
     @classmethod
     def load(cls, fs, settings: Settings, pred: PredictionInfo, target_shape) -> "PredictionOverlay":
         ov = cls(fs, settings, pred, target_shape)
-        ov._ensure()
+        with _lock_for(ov.key):
+            ov._ensure()
         return ov
 
     def _ensure(self) -> None:
+        """Convert the map unless it is in the cache. The caller holds the map's lock."""
         cache = get_cache(self._settings)
-        with _lock_for(self.key):
-            if (self.dir / "DONE").exists() and cache.touch(self.key):
-                if not self._levels:
-                    self._open()
-                return
+        # touch first: it waits for an eviction that is still deleting files
+        if cache.touch(self.key) and (self.dir / "DONE").exists():
+            if not self._levels:
+                self._open()
+            return
+        self._levels = []
+        cache.remove(self.key)   # an unlisted map cannot be evicted while it is being rebuilt
+        shutil.rmtree(self.dir, ignore_errors=True)
+        self.dir.parent.mkdir(parents=True, exist_ok=True)
+        if self._pred.local:
+            local = Path(self._pred.local)
+            if local.stat().st_size > cache.limit_bytes:
+                raise ValueError(f"prediction {self._pred.name} is larger than the cache limit")
+            tif = self.dir.parent / f"{self.dir.stem}.download"
+            try:
+                shutil.copyfile(local, tif)   # one read through Drive, then convert from local disk
+                _convert(tif, self.dir)
+            finally:
+                tif.unlink(missing_ok=True)
+        else:
+            remote = f"{self._settings.bucket}/{self._pred.path}"
+            if self._fs.size(remote) > cache.limit_bytes:
+                raise ValueError(f"prediction {self._pred.name} is larger than the cache limit")
+            tif = self.dir.parent / f"{self._pred.name}.download"
+            try:
+                self._fs.get(remote, str(tif))
+                _convert(tif, self.dir)
+            finally:
+                tif.unlink(missing_ok=True)
+        size = _dir_size(self.dir)
+        if not cache.register_external(self.key, self.dir, size):
             shutil.rmtree(self.dir, ignore_errors=True)
-            self.dir.parent.mkdir(parents=True, exist_ok=True)
-            if self._pred.local:
-                local = Path(self._pred.local)
-                if local.stat().st_size > cache.limit_bytes:
-                    raise ValueError(f"prediction {self._pred.name} is larger than the cache limit")
-                tif = self.dir.parent / f"{self.dir.stem}.download"
-                try:
-                    shutil.copyfile(local, tif)   # one read through Drive, then convert from local disk
-                    _convert(tif, self.dir)
-                finally:
-                    tif.unlink(missing_ok=True)
-            else:
-                remote = f"{self._settings.bucket}/{self._pred.path}"
-                if self._fs.size(remote) > cache.limit_bytes:
-                    raise ValueError(f"prediction {self._pred.name} is larger than the cache limit")
-                tif = self.dir.parent / f"{self._pred.name}.download"
-                try:
-                    self._fs.get(remote, str(tif))
-                    _convert(tif, self.dir)
-                finally:
-                    tif.unlink(missing_ok=True)
-            size = _dir_size(self.dir)
-            if not cache.register_external(self.key, self.dir, size):
-                shutil.rmtree(self.dir, ignore_errors=True)
-                raise ValueError(f"prediction {self._pred.name} ({size} B) does not fit in the cache limit")
-            self._open()
+            raise ValueError(f"prediction {self._pred.name} ({size} B) does not fit in the cache limit")
+        self._open()
 
     def _open(self) -> None:
         g = zarr.open_group(LocalStore(self.dir, read_only=True), mode="r")
         self._levels = [g[str(i)] for i in range(MAX_LEVEL + 1)]
 
+    def _read(self, sample):
+        """`sample(levels)`, repeated when the cache evicted the map meanwhile (missing chunks read as zeros)."""
+        done = self.dir / "DONE"
+        with _lock_for(self.key):
+            for _ in range(READ_ATTEMPTS):
+                if not self._levels or not done.exists():
+                    self._ensure()
+                try:
+                    out = sample(self._levels)
+                except Exception:
+                    if done.exists():
+                        raise
+                    continue
+                if done.exists():
+                    return out
+        raise RuntimeError(f"prediction {self._pred.name} keeps being evicted: the cache limit is too small")
+
     def tile(self, level: int, ty: int, tx: int) -> np.ndarray:
-        levels = self._levels
-        if not levels or not (self.dir / "DONE").exists():
-            with _lock_for(self.key + "/view"):
-                if not (self.dir / "DONE").exists():
-                    self._levels = []
-                self._ensure()
-            levels = self._levels
         now = time.monotonic()
         if now - self._last_touch >= TOUCH_INTERVAL_S:
             self._last_touch = now
@@ -157,6 +173,11 @@ class PredictionOverlay:
         vy, vx = ys < lh, xs < lw
         if not vy.any() or not vx.any():
             return out
+        out[np.ix_(vy, vx)] = self._read(lambda levels: self._sample(levels, f, ys[vy], xs[vx]))
+        return out
+
+    def _sample(self, levels, f: int, ys: np.ndarray, xs: np.ndarray) -> np.ndarray:
+        th, tw = self.target_shape
         ph, pw = levels[0].shape
         sy, sx = ph / th, pw / tw  # prediction px per target level-0 px
         step = f * min(sy, sx)
@@ -164,11 +185,10 @@ class PredictionOverlay:
         while p < MAX_LEVEL and 2 ** (p + 1) <= step:
             p += 1
         src = levels[p]
-        py = np.minimum((ys[vy] * f * sy / 2**p).astype(np.int64), src.shape[0] - 1)
-        px = np.minimum((xs[vx] * f * sx / 2**p).astype(np.int64), src.shape[1] - 1)
+        py = np.minimum((ys * f * sy / 2**p).astype(np.int64), src.shape[0] - 1)
+        px = np.minimum((xs * f * sx / 2**p).astype(np.int64), src.shape[1] - 1)
         win = np.asarray(src[py.min() : py.max() + 1, px.min() : px.max() + 1])
-        out[np.ix_(vy, vx)] = win[np.ix_(py - py.min(), px - px.min())]
-        return out
+        return win[np.ix_(py - py.min(), px - px.min())]
 
 
 def colorize(p: np.ndarray, threshold: int = 128) -> np.ndarray:

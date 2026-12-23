@@ -138,6 +138,89 @@ def test_tile_while_rebuilding_does_not_crash(tmp_path):
     assert errors == []
 
 
+class _HookedLevel:
+    """A pyramid level that runs `before_read` once, right before the pixels are read."""
+
+    def __init__(self, arr, before_read):
+        self.arr, self.shape, self._hook = arr, arr.shape, before_read
+
+    def __getitem__(self, idx):
+        hook, self._hook = self._hook, None
+        if hook:
+            hook()
+        return self.arr[idx]
+
+
+def test_rebuild_waits_for_a_tile_that_is_being_read(tmp_path, monkeypatch):
+    """The map must not be deleted and rewritten under a reader: Windows refuses it (PermissionError)."""
+    import threading
+
+    import scrollkit.predictions as pr
+
+    src = _pattern(600, 700)
+    s, p = _setup(tmp_path, src)
+    ov = PredictionOverlay.load(fsspec.filesystem("file"), s, p, (600, 700))
+    reading, rebuilding, errors, out = threading.Event(), threading.Event(), [], {}
+    order = []
+    real_convert = pr._convert
+
+    def convert(*a):
+        order.append("rebuild")
+        rebuilding.set()
+        return real_convert(*a)
+
+    monkeypatch.setattr(pr, "_convert", convert)
+
+    def hold():   # one chunk open, as in the middle of a read, while the other thread wants to rebuild
+        with open(ov.dir / "0" / "c" / "0" / "0", "rb"):
+            reading.set()
+            rebuilding.wait(1)   # a correct rebuild cannot start before this read ends
+        order.append("read done")
+
+    ov._levels = [_HookedLevel(ov._levels[0], hold), *ov._levels[1:]]
+
+    def run(name, fn):
+        try:
+            out[name] = fn()
+        except Exception as e:  # noqa: BLE001
+            errors.append(e)
+
+    a = threading.Thread(target=run, args=("a", lambda: ov.tile(0, 0, 0)))
+    a.start()
+    assert reading.wait(30)
+    (ov.dir / "DONE").unlink()
+    b = threading.Thread(target=run, args=("b", lambda: ov.tile(0, 1, 1)))
+    b.start()
+    a.join()
+    b.join()
+    assert errors == []
+    assert order[0] == "read done"
+    np.testing.assert_array_equal(out["a"], src[:256, :256])
+    np.testing.assert_array_equal(out["b"], src[256:512, 256:512])
+
+
+def test_tile_evicted_while_being_read_is_never_blank(tmp_path):
+    """Eviction between the check and the read left missing chunks, which zarr reads as zeros."""
+    src = _pattern(600, 700)
+    s, p = _setup(tmp_path, src, limit=2_000_000)
+    ov = PredictionOverlay.load(fsspec.filesystem("file"), s, p, (600, 700))
+    evict = lambda: get_cache(s).put("filler", bytes(2_000_000 - 1000))  # noqa: E731
+    ov._levels = [_HookedLevel(ov._levels[0], evict), *ov._levels[1:]]
+    np.testing.assert_array_equal(ov.tile(0, 0, 0), src[:256, :256])
+
+
+def test_eviction_removes_the_done_marker_first(tmp_path, monkeypatch):
+    """A half-deleted map must never look complete."""
+    import scrollkit.cache as ca
+
+    s, p = _setup(tmp_path, _pattern(600, 700), limit=2_000_000)
+    ov = PredictionOverlay.load(fsspec.filesystem("file"), s, p, (600, 700))
+    seen = []
+    monkeypatch.setattr(ca.shutil, "rmtree", lambda d, **k: seen.append((ov.dir / "DONE").exists()))
+    get_cache(s).put("filler", bytes(2_000_000 - 1000))
+    assert seen == [False]
+
+
 def test_local_prediction_overlay_converts_without_fs(tmp_path):
     src = _pattern(600, 700)
     tif = tmp_path / "run" / "prediction.tif"
