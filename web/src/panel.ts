@@ -181,7 +181,7 @@ export class Panel {
     if (emit) this.ev.view(this.state.view);
   }
 
-  private readPred(opacityOnly: boolean): void {
+  private readPred(opacityOnly: boolean, emit = true): void {
     this.state.pred = {
       name: this.$<HTMLSelectElement>("pred").value || null,
       visible: this.$<HTMLInputElement>("predOn").checked,
@@ -190,7 +190,7 @@ export class Panel {
       q: 1 - +this.$<HTMLInputElement>("q").value / 100,
     };
     this.labels();
-    this.ev.pred(this.state.pred, opacityOnly);
+    if (emit) this.ev.pred(this.state.pred, opacityOnly);
   }
 
   setDepth(depth: number, layer?: number): void {
@@ -206,6 +206,7 @@ export class Panel {
     this.readView(true);
   }
 
+  /** Lists the maps of a segment that is about to open; the viewer takes the chosen one from `state` then. */
   setPredictions(list: PredictionInfo[], preferred: string | null, virtual: string[] = []): void {
     const sel = this.$<HTMLSelectElement>("pred");
     sel.replaceChildren(new Option("(none)", ""));
@@ -215,7 +216,7 @@ export class Panel {
       sel.add(opt);
     }
     sel.value = preferred ?? "";
-    this.readPred(false);
+    this.readPred(false, false);
   }
 
   /** Enables "difference vs other scan" (and tells about B) when the segment has another scan on the same grid. */
