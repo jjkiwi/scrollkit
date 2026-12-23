@@ -144,7 +144,7 @@ works for a surface that has no published surface volume, such as your own mesh.
 
 ```
 scrollkit volumes PHerc0009B
-scrollkit ink --scroll PHerc0009B --mesh PHerc0009B/segments/20250919125754-auto_grown_20250919055754487_inp_hr/mesh/20250919125754-on-20250521125136-8.64um.tifxyz --volume 20250521125136-8.640um-1.2m-116keV-masked --window 2900,3260,1520,1520 --models reader-v4,argus-v3
+scrollkit ink --scroll PHerc0009B --mesh PHerc0009B/segments/20250919125754-auto_grown_20250919055754487_inp_hr/mesh/20250919125754-on-20250521125136-8.64um.tifxyz --volume 20250521125136-8.640um-1.2m-116keV-masked --window 2900,3260,1520,1520
 ```
 
 It renders the 31 layers around the surface at full resolution, runs the models in both reading directions, averages
@@ -160,15 +160,16 @@ continues.
 
 Before you start:
 
-- **Time.** The example (1.7 cm², two models) took about 7 minutes on a 16 GB laptop with no graphics card: under 2 for
-  rendering, the rest for the models. With all three models count on 5-6 minutes per cm², so hours for a whole segment.
+- **Time.** The example (1.7 cm², three models) took 12 minutes on a 16 GB laptop with no graphics card, in use for other
+  work at the same time: 3 for rendering, 3-4 for each model. That is about 7 minutes per cm², so hours for a whole segment.
   Rendering depends on your connection. Start with a window.
 - **Disk.** About 0.5 GB for a surface of 4 cm², about 1 GB with `--straighten`, plus a few GB once for the
   models and their Python environment. The command checks the free space first.
 - **Tools.** The first run needs `git` and `uv` (`pip install uv`), and downloads the models (0.55 GB) and their environment.
 - **Scan.** The models know scans with voxels of about 8-9 µm. On finer scans expect poor maps.
-- **Check.** In the example the maps correlate 0.91 (reader-v4 and argus-v3) with the published maps of the same place:
-  close, not identical.
+- **Check.** In the example the rendered surface equals the published surface volume (99.5% of voxels exactly, the rest
+  differ by 1). The maps correlate 0.99 (reader-v4, argus-v3) and 0.98 (reader-v3) with the published maps of the same
+  place. They differ most within 128 pixels of the window's edge, so make the window larger than the part you need.
 - **Meaning.** A map shows where a model suspects ink. It is not a reading, and models also mark things that are not
   ink. Compare the models and both directions, and look at the scan itself.
 
