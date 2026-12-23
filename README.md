@@ -12,6 +12,7 @@ The 2026 open-problems list names two pain points: full local copies of the data
 - **Streaming first.** Surface volumes are OME-Zarr in `s3://vesuvius-challenge-open-data`. scrollkit reads only the chunks under your viewport. A disk cache with LRU eviction keeps local data under a limit you set (10 GB by default). The current usage shows in the top bar.
 - **Correct the model, don't start from scratch.** The ink-detection TIFFs already published next to each segment are drawn as an overlay, with opacity and threshold controls. Labelling then means confirming or rejecting what the model sees.
 - **Labels in the official layout.** Export writes `<segment>/ink-labels/<res>um-volume-<id>/<YYYYMMDD>/{inklabels,supervision}.zarr`: OME-Zarr 0.5, zarr v3, uint8 values 0/255, levels 0–5. This matches the files the organizers publish. It also writes Grand Prize 2023 style PNGs (`inklabels.png`, `mask.png`, `notink.png`) for segments up to 400 Mpx.
+- **Ink maps on a laptop.** `scrollkit ink` goes from a surface mesh and the scroll's 3D scan to the maps of three community ink models, with no GPU ([details](#ink-maps-on-your-own-computer)).
 - **Runs anywhere.** One `pip install` works locally, on a rented VM or in Google Colab, and needs no Node.js.
 
 ## Install & run
@@ -134,6 +135,41 @@ The notebook first reproduces each model's published map on PHerc0009B as a cont
 the training data) and w062 (a training segment, so not independent evidence). Unzip the result into
 `~/.scrollkit/maps`; the maps appear in the prediction list as `mine-combined`, `mine-reader-v4` and so on. Any map
 named `<name>__<scroll>__<segment>__<volume>.tif` in that folder is listed the same way.
+
+## Ink maps on your own computer
+
+`scrollkit ink` takes a surface mesh (tifxyz) and the scroll's 3D scan and makes ink maps, on an ordinary CPU. It also
+works for a surface that has no published surface volume, such as your own mesh. An example with visible letters:
+
+```
+scrollkit volumes PHerc0009B
+scrollkit ink --scroll PHerc0009B --mesh PHerc0009B/segments/20250919125754-auto_grown_20250919055754487_inp_hr/mesh/20250919125754-on-20250521125136-8.64um.tifxyz --volume 20250521125136-8.640um-1.2m-116keV-masked --window 2900,3260,1520,1520 --models reader-v4,argus-v3
+```
+
+It renders the 31 layers around the surface at full resolution, runs the models in both reading directions, averages
+them, and prints the folder with the maps (`.tif`) and previews (`.png`). If you interrupt it, the same command
+continues.
+
+- `--mesh` is a path inside the open-data bucket or a folder on your computer. `--volume` must be the scan the mesh was made on.
+- `--window y,x,height,width` reads only a part, in surface pixels (at least 256 x 256). Without it the whole surface is read.
+- `--straighten` turns the surface so that its fibres run along the image axes, as in the published segments (needs
+  `pip install -e ".[weave]"`). Turned maps do not fit the segment's pixels, so the viewer does not list them.
+- `--models` takes any of `reader-v4,argus-v3,reader-v3` (default: all three). `--out` and `--work` choose the folders.
+- When the mesh belongs to a published segment, the maps also appear in the viewer's prediction list as `mine-ink-...`.
+
+Before you start:
+
+- **Time.** The example (1.7 cm², two models) took about 7 minutes on a 16 GB laptop with no graphics card: under 2 for
+  rendering, the rest for the models. With all three models count on 5-6 minutes per cm², so hours for a whole segment.
+  Rendering depends on your connection. Start with a window.
+- **Disk.** About 0.5 GB for a surface of 4 cm², about 1 GB with `--straighten`, plus a few GB once for the
+  models and their Python environment. The command checks the free space first.
+- **Tools.** The first run needs `git` and `uv` (`pip install uv`), and downloads the models (0.55 GB) and their environment.
+- **Scan.** The models know scans with voxels of about 8-9 µm. On finer scans expect poor maps.
+- **Check.** In the example the maps correlate 0.91 (reader-v4 and argus-v3) with the published maps of the same place:
+  close, not identical.
+- **Meaning.** A map shows where a model suspects ink. It is not a reading, and models also mark things that are not
+  ink. Compare the models and both directions, and look at the scan itself.
 
 ## Limits
 

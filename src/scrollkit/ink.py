@@ -22,7 +22,7 @@ from .deep import SurfaceMesh
 from .maps import map_filename
 
 HOME = Path.home() / ".scrollkit"
-MIN_SIDE = 256                 # the size of one model tile
+MIN_SIDE = 256                 # smaller than 31 * 8 and the runner takes a side of level 3 for the layers
 MODEL_UM = (7.0, 11.0)         # voxel sizes near those the models were trained on (7.9-9.4 um)
 STRAIGHT_DEG = 2.0             # fibres closer to the axes than this are left alone
 ENV_BYTES = 4 * GB             # the models' own Python environment, on first use
