@@ -147,3 +147,95 @@ def test_notebooks_are_in_english():
     for p in sorted((Path(__file__).parents[1] / "notebooks").glob("*.ipynb")):
         text = "".join("".join(c["source"]) for c in json.loads(p.read_text(encoding="utf-8"))["cells"])
         assert not set(text) & set("ąćęłńóśźżĄĆĘŁŃÓŚŹŻ"), p.name
+
+
+# ----- setup, running and averaging for `scrollkit ink` -----
+@pytest.fixture
+def fake_models(tmp_path, monkeypatch):
+    """Two small 'published models', a home folder, and recorded commands and downloads instead of real ones."""
+    files = {"m1": b"weights one", "m2": b"weights two"}
+    monkeypatch.setattr(reader, "MODELS", {n: (f"https://x/{n}.pth", hashlib.sha256(b).hexdigest()) for n, b in files.items()})
+    monkeypatch.setattr(reader, "MODELS_DIR", tmp_path / "home models")
+    calls = {"run": [], "get": []}
+
+    def get(url, to):
+        calls["get"].append(url)
+        to.write_bytes(files[url.split("/")[-1][:-4]])
+
+    monkeypatch.setattr(reader.urllib.request, "urlretrieve", get)
+    monkeypatch.setattr(reader.subprocess, "run", lambda cmd, **k: calls["run"].append(cmd))
+    calls["files"] = files
+    return calls
+
+
+def test_setup_takes_a_model_already_on_this_computer(tmp_path, fake_models):
+    reader.MODELS_DIR.mkdir()
+    (reader.MODELS_DIR / "m1.pth").write_bytes(fake_models["files"]["m1"])
+    (reader.MODELS_DIR / "m2.pth").write_bytes(b"damaged")
+    reader.setup(tmp_path / "work")
+    assert fake_models["get"] == ["https://x/m2.pth"]
+    assert {n: (tmp_path / "work" / f"{n}.pth").read_bytes() for n in ("m1", "m2")} == fake_models["files"]
+    assert (reader.MODELS_DIR / "m2.pth").read_bytes() == b"damaged"      # not ours to repair
+
+
+def test_setup_without_models_on_this_computer_downloads_all_of_them(tmp_path, fake_models):
+    reader.setup(tmp_path / "work")
+    assert len(fake_models["get"]) == 2 and not reader.MODELS_DIR.exists()
+
+
+def test_setup_fetches_only_the_chosen_models(tmp_path, fake_models):
+    reader.setup(tmp_path / "work", ["m2"])
+    assert fake_models["get"] == ["https://x/m2.pth"]
+
+
+def test_setup_does_not_fetch_code_it_already_has(tmp_path, fake_models):
+    git = tmp_path / "work" / "villa" / ".git"
+    git.mkdir(parents=True)
+    (git / "HEAD").write_text(reader.VILLA_SHA + "\n")
+    reader.setup(tmp_path / "work")
+    assert not [c for c in fake_models["run"] if c[0] == "git"]
+    (git / "HEAD").write_text("0" * 40)
+    reader.setup(tmp_path / "work")
+    assert [c for c in fake_models["run"] if c[:2] == ["git", "fetch"]]
+
+
+def test_average_of_any_number_of_maps(tmp_path):
+    for i, v in enumerate((100, 131)):
+        a = np.full((4, 5), v, np.uint8)
+        a[i] = 0
+        tifffile.imwrite(tmp_path / f"{i}.tif", a)
+    reader.average([tmp_path / "0.tif", tmp_path / "1.tif"], tmp_path / "mean.tif")
+    m = tifffile.imread(tmp_path / "mean.tif")
+    assert (m[2:] == 116).all() and not m[:2].any()
+
+
+def test_infer_saves_both_directions_next_to_each_other(tmp_path, monkeypatch):
+    """The runner is started with paths that have spaces, and writes beside the result, never across drives."""
+    seen = {}
+
+    class Popen:
+        returncode = 0
+
+        def __init__(self, cmd, **k):
+            seen["cmd"] = cmd
+            tmp = reader.Path(cmd[5])
+            tifffile.imwrite(tmp, np.full((3, 3), 1, np.uint8))
+            tifffile.imwrite(tmp.with_name(tmp.stem + "_reverse.tif"), np.full((3, 3), 2, np.uint8))
+            self.stdout = iter(["(missing_keys=0 unexpected_keys=0)\n"])
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    monkeypatch.setattr(reader.subprocess, "Popen", Popen)
+    out = tmp_path / "my maps"
+    pair = out / "a.tif", out / "a-reverse.tif"
+    reader.infer(tmp_path / "s.zarr", tmp_path / "work", "reader-v4", pair, batch=2, workers=1)
+    assert [int(tifffile.imread(p)[0, 0]) for p in pair] == [1, 2]
+    assert sorted(p.name for p in out.iterdir()) == ["a-reverse.tif", "a.tif"]
+    assert reader.Path(seen["cmd"][5]).parent == out
+    seen.clear()
+    reader.infer(tmp_path / "s.zarr", tmp_path / "work", "reader-v4", pair)
+    assert not seen

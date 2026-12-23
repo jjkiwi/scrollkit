@@ -35,6 +35,7 @@ MODELS = {
     "reader-v3": (f"{HF}/domenicor046/reader-v3/resolve/aee1d64bced4eb35546348f3d276b9e2a0b99c46/reader-v3.pth",
                   "ea405417450abd8ace1b8ff79ebce3adb646c5e48ab95da46844d77efe984d8a"),
 }
+MODELS_DIR = Path.home() / ".scrollkit" / "models"   # model files already on this computer, if any
 COMBINED = "combined"
 PACKAGES = ["torch==2.10.0", "torchvision==0.25.0", "timm==1.0.25", "numpy==2.2.0", "zarr==2.18.7",
             "numcodecs==0.15.1", "tifffile==2026.12.12", "imagecodecs==2026.11.11", "tqdm==4.70.2",
@@ -111,8 +112,33 @@ def env_python(work: Path) -> Path:
     return Path(work) / "env" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
 
 
-def setup(work: Path) -> None:
-    """Organizers' code (fixed version), its libraries in their own environment, and the checked model files."""
+def _local_model(name: str, sha: str, target: Path) -> bool:
+    """Use a model file from MODELS_DIR if it is the published one. A hard link, where possible, takes no space."""
+    have = MODELS_DIR / target.name
+    if not have.is_file():
+        return False
+    try:
+        check_sha256(have, sha)
+    except ValueError:
+        print(f"{have} is not the published {name}; downloading that one")
+        return False
+    try:
+        os.link(have, target)
+    except OSError:
+        part = target.with_suffix(".part")
+        shutil.copyfile(have, part)
+        part.replace(target)
+    return True
+
+
+def _has_code(villa: Path) -> bool:
+    head = villa / ".git" / "HEAD"
+    return head.is_file() and head.read_text().strip() == VILLA_SHA
+
+
+def setup(work: Path, models=None) -> None:
+    """Organizers' code (fixed version), its libraries in their own environment, and the checked model files
+    (all of MODELS, or only the named ones). What is already there is kept."""
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
     villa = work / "villa"
@@ -121,18 +147,20 @@ def setup(work: Path) -> None:
     def sh(*cmd, cwd=None):
         subprocess.run([str(c) for c in cmd], check=True, cwd=cwd)
 
-    if not (villa / ".git").is_dir():
-        sh("git", "init", "-q", villa)
-        sh("git", "remote", "add", "origin", "https://github.com/ScrollPrize/villa", cwd=villa)
-    sh("git", "sparse-checkout", "set", "ink-detection/koine_machines", "vesuvius/src", cwd=villa)
-    sh("git", "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", VILLA_SHA, cwd=villa)
-    sh("git", "checkout", "-q", VILLA_SHA, cwd=villa)
+    if not _has_code(villa):
+        if not (villa / ".git").is_dir():
+            sh("git", "init", "-q", villa)
+            sh("git", "remote", "add", "origin", "https://github.com/ScrollPrize/villa", cwd=villa)
+        sh("git", "sparse-checkout", "set", "ink-detection/koine_machines", "vesuvius/src", cwd=villa)
+        sh("git", "fetch", "-q", "--depth", "1", "--filter=blob:none", "origin", VILLA_SHA, cwd=villa)
+        sh("git", "checkout", "-q", VILLA_SHA, cwd=villa)
     if not env_python(work).is_file():
         sh(*uv, "venv", "-q", "--python", "3.12", work / "env")
     sh(*uv, "pip", "install", "-q", "--python", env_python(work), *PACKAGES)
-    for name, (url, sha) in MODELS.items():
+    for name in models or MODELS:
+        url, sha = MODELS[name]
         model = work / f"{name}.pth"
-        if not model.is_file():
+        if not model.is_file() and not _local_model(name, sha, model):
             part = model.with_suffix(".part")
             urllib.request.urlretrieve(url, part)
             part.replace(model)
@@ -157,13 +185,19 @@ def check_log(log: str) -> None:
 def run_model(scan: Path, job: Job, work: Path, out: Path, model: str = "reader-v4", batch: int = 4,
               workers: int | None = None) -> tuple[Path, Path]:
     """Both reading directions; finished maps are not computed again."""
-    work, out = Path(work), Path(out)
-    fwd, rev = output_paths(job, out, model)
+    return infer(scan, work, model, output_paths(job, out, model), batch, workers)
+
+
+def infer(scan: Path, work: Path, model: str, maps: tuple[Path, Path], batch: int = 4,
+          workers: int | None = None) -> tuple[Path, Path]:
+    """Run a model on a surface volume and save its maps (layers forward, layers in reverse) at the given paths."""
+    work = Path(work)
+    fwd, rev = (Path(p) for p in maps)
     if fwd.is_file() and rev.is_file():
-        print(f"{model} on {job}: already done")
+        print(f"{fwd.name}: already done")
         return fwd, rev
-    out.mkdir(parents=True, exist_ok=True)
-    tmp = work / "running.tif"
+    fwd.parent.mkdir(parents=True, exist_ok=True)
+    tmp = fwd.with_name("running.tif")
     villa = work / "villa"
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(villa / "ink-detection"), str(villa / "vesuvius" / "src")]),
            "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
@@ -186,6 +220,17 @@ def run_model(scan: Path, job: Job, work: Path, out: Path, model: str = "reader-
     return fwd, rev
 
 
+def average(maps: list[Path], target: Path) -> None:
+    """Plain mean of maps of the same surface; 0 where any of them saw no papyrus."""
+    total = papyrus = None
+    for p in maps:
+        a = tifffile.imread(p)
+        total = a.astype(np.uint16) if total is None else total + a
+        papyrus = a > 0 if papyrus is None else papyrus & (a > 0)
+    mean = ((total + len(maps) // 2) // len(maps)).astype(np.uint8)
+    tifffile.imwrite(target, np.where(papyrus, mean, 0).astype(np.uint8), tile=(256, 256), compression="zlib")
+
+
 def combine(job: Job, out: Path) -> tuple[Path, Path]:
     """Plain mean of all models' maps, for each reading direction."""
     result = output_paths(job, out, COMBINED)
@@ -194,13 +239,7 @@ def combine(job: Job, out: Path) -> tuple[Path, Path]:
     if missing:
         raise ValueError(f"{job}: no finished map from {', '.join(missing)}; run the cell again")
     for k, target in enumerate(result):
-        total = papyrus = None
-        for ps in parts.values():
-            a = tifffile.imread(ps[k])
-            total = a.astype(np.uint16) if total is None else total + a
-            papyrus = a > 0 if papyrus is None else papyrus & (a > 0)
-        mean = ((total + len(parts) // 2) // len(parts)).astype(np.uint8)
-        tifffile.imwrite(target, np.where(papyrus, mean, 0).astype(np.uint8), tile=(256, 256), compression="zlib")
+        average([ps[k] for ps in parts.values()], target)
     return result
 
 
