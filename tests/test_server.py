@@ -597,6 +597,33 @@ def test_map_dropped_in_the_maps_folder_is_listed_and_drawn(tmp_path, v2_volume_
     assert c.get(f"/api/tiles/pred/S/seg/{VOL}/mine-reader-v4/0/0/0.png").status_code == 200
 
 
+def test_a_map_made_again_is_shown_at_once(client, tmp_path):
+    """`scrollkit ink` writes a new map under the same name while the viewer runs: neither the server nor the browser
+    may keep the old one, and an unchanged map is not sent twice."""
+    import dataclasses
+    import io
+
+    from PIL import Image
+    maps = tmp_path / "maps"
+    maps.mkdir()
+    tif = maps / f"mean__S__seg__{VOL}.tif"
+    tifffile.imwrite(tif, np.full((600, 700), 200, np.uint8), tile=(64, 64))
+    st = client.app.state.scrollkit
+    st.settings = dataclasses.replace(st.settings, maps_dir=maps)
+    url = f"/api/tiles/pred/S/seg/{VOL}/mine-mean/0/0/0.png?threshold=100"
+    alpha = lambda r: np.asarray(Image.open(io.BytesIO(r.content)))[50, 50, 3]  # noqa: E731
+    r = client.get(url)
+    assert alpha(r) == 200 and r.headers["cache-control"] == "no-cache"
+    same = client.get(url, headers={"If-None-Match": r.headers["etag"]})
+    assert same.status_code == 304 and not same.content and same.headers["etag"] == r.headers["etag"]
+    tifffile.imwrite(tif, np.full((600, 700), 120, np.uint8), tile=(64, 64), description="second run")
+    new = client.get(url, headers={"If-None-Match": r.headers["etag"]})
+    assert new.status_code == 200 and alpha(new) == 120 and new.headers["etag"] != r.headers["etag"]
+    tif.unlink()
+    assert client.get(url).status_code == 404
+    published = client.get(f"/api/tiles/pred/S/seg/{VOL}/p.tif/0/0/0.png")
+    assert published.headers["cache-control"] == "max-age=86400"        # these never change
+
 def test_runs_endpoint_empty_without_drive(client):
     assert client.get(f"/api/runs/S/seg/{VOL}").json() == {"runs": []}
 

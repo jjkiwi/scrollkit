@@ -78,20 +78,34 @@ def _convert_from(src, out: Path) -> None:
     (out / "DONE").write_text("ok")
 
 
+def _file_version(path: Path) -> str:
+    st = Path(path).stat()
+    return hashlib.sha1(f"{Path(path).resolve()}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:16]
+
+
 class PredictionOverlay:
     def __init__(self, fs, settings: Settings, pred: PredictionInfo, target_shape: tuple[int, int]):
         self._fs, self._settings, self._pred = fs, settings, pred
         self.target_shape = (int(target_shape[0]), int(target_shape[1]))
         if pred.local:   # run maps share names across segments/volumes: key the cache by the file itself
-            st = Path(pred.local).stat()
-            tag = hashlib.sha1(f"{Path(pred.local).resolve()}|{st.st_size}|{st.st_mtime_ns}".encode()).hexdigest()[:16]
-            self.key = f"pred/local-{tag}"
-            self.dir = Path(settings.cache_dir) / "predictions" / f"local-{tag}.zarr"
+            self.version = _file_version(pred.local)
+            self.key = f"pred/local-{self.version}"
+            self.dir = Path(settings.cache_dir) / "predictions" / f"local-{self.version}.zarr"
         else:
+            self.version = None   # published maps never change
             self.key = f"pred/{pred.name}"
             self.dir = Path(settings.cache_dir) / "predictions" / f"{pred.name}.zarr"
         self._levels: list = []
         self._last_touch = 0.0
+
+    def is_current(self) -> bool:
+        """False when the file on this computer was replaced or removed since it was opened."""
+        if self.version is None:
+            return True
+        try:
+            return _file_version(self._pred.local) == self.version
+        except OSError:
+            return False
 
     @classmethod
     def load(cls, fs, settings: Settings, pred: PredictionInfo, target_shape) -> "PredictionOverlay":

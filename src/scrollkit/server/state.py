@@ -120,6 +120,12 @@ class _LRU:
                     self.d.popitem(last=False)
                 return obj
 
+    def discard(self, key, obj) -> None:
+        """Forget `obj`, unless another thread has already put a newer one in its place."""
+        with self.lock:
+            if self.d.get(key) is obj:
+                del self.d[key]
+
 
 class AppState:
     def __init__(self, settings: Settings, catalog: Catalog | None = None, store_opener=None):
@@ -196,7 +202,12 @@ class AppState:
             shape = self.volume(scroll, segment, volume).levels[0][1:]
             return PredictionOverlay.load(self.catalog.fs, self.settings, p, shape)
 
-        return self._preds.get_or_create((scroll, segment, volume, pred), make)
+        key = (scroll, segment, volume, pred)
+        ov = self._preds.get_or_create(key, make)
+        if not ov.is_current():
+            self._preds.discard(key, ov)
+            ov = self._preds.get_or_create(key, make)
+        return ov
 
     def all_predictions(self, scroll: str, segment: str, volume: str) -> list[PredictionOverlay]:
         preds = published_only(self.segment(scroll, segment).predictions)

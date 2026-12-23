@@ -174,15 +174,19 @@ def create_app(settings: Settings, catalog=None, store_opener=None) -> FastAPI:
         return Response(encode_webp(img), media_type="image/webp", headers={"Cache-Control": "max-age=86400"})
 
     @app.get("/api/tiles/pred/{scroll}/{segment}/{volume}/{pred}/{level}/{ty}/{tx}.png")
-    def pred_tile(scroll: str, segment: str, volume: str, pred: str, level: int, ty: int, tx: int,
+    def pred_tile(request: Request, scroll: str, segment: str, volume: str, pred: str, level: int, ty: int, tx: int,
                   threshold: int = 128, q: float = 0.98):
+        headers = {"Cache-Control": "max-age=86400"}
         if pred.startswith("@"):
             rgba = _virtual_pred(scroll, segment, volume, pred, level, ty, tx, threshold, q)
         else:
             ov = st.prediction(scroll, segment, volume, pred)
+            if ov.version:      # a map on this computer may be made again: the browser asks each time if it changed
+                headers = {"Cache-Control": "no-cache", "ETag": f'"{ov.version}"'}
+                if request.headers.get("if-none-match") == headers["ETag"]:
+                    return Response(status_code=304, headers=headers)
             rgba = colorize(ov.tile(level, ty, tx), threshold)
-        return Response(encode_png_rgba(rgba), media_type="image/png",
-                        headers={"Cache-Control": "max-age=86400"})
+        return Response(encode_png_rgba(rgba), media_type="image/png", headers=headers)
 
     def _virtual_pred(scroll, segment, volume, pred, level, ty, tx, threshold, q):
         if pred == "@lines":
