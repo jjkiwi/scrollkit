@@ -54,12 +54,18 @@ def _synthetic(h=640, w=640):
     return ink, notink, reader
 
 
+def _frozen():
+    """A clock that stands still: these tests are about learning, however slow the computer is."""
+    return 0.0
+
+
 def test_fine_tune_learns_synthetic_ink():
     torch.manual_seed(0)
     ink, notink, reader = _synthetic()
     idx = PatchIndex.build(ink, notink, np.ones_like(ink), val_fraction=0.3, seed=0)
     assert len(idx.val)
-    rep = fine_tune(build_model(tiny=True), reader, idx, budget_s=120, lr=1e-3, epochs=4, batch=16, device="cpu")
+    rep = fine_tune(build_model(tiny=True), reader, idx, budget_s=120, lr=1e-3, epochs=4, batch=16, device="cpu",
+                    clock=_frozen)
     assert rep.epochs_done == 4 and not rep.stopped_by_budget and not rep.one_class
     assert rep.val_f1 is not None and rep.val_f1 > 0.8
     assert len(rep.history) == 4
@@ -68,14 +74,20 @@ def test_fine_tune_learns_synthetic_ink():
 def test_fine_tune_stops_on_budget():
     ink, notink, reader = _synthetic()
     idx = PatchIndex.build(ink, notink, np.ones_like(ink))
-    rep = fine_tune(build_model(tiny=True), reader, idx, budget_s=0.01, lr=1e-3, epochs=5, batch=8, device="cpu")
-    assert rep.stopped_by_budget and rep.epochs_done <= 1
+    steps = -(-len(idx.train) // 8)
+    now = iter(range(10_000))                            # every look at the clock is one second later
+    # one look per step and one at the end of the epoch: the budget ends two steps into the second epoch
+    rep = fine_tune(build_model(tiny=True), reader, idx, budget_s=steps + 3, lr=1e-3, epochs=5, batch=8, device="cpu",
+                    clock=lambda: float(next(now)))
+    assert rep.stopped_by_budget and rep.epochs_done == 1 and len(rep.history) == 1
+    assert next(now) == steps + 5
 
 
 def test_fine_tune_one_class_runs_and_flags():
     ink, _, reader = _synthetic()
     idx = PatchIndex.build(ink, np.zeros_like(ink), np.ones_like(ink))
-    rep = fine_tune(build_model(tiny=True), reader, idx, budget_s=60, lr=1e-3, epochs=1, batch=8, device="cpu")
+    rep = fine_tune(build_model(tiny=True), reader, idx, budget_s=60, lr=1e-3, epochs=1, batch=8, device="cpu",
+                    clock=_frozen)
     assert rep.one_class and rep.epochs_done == 1
 
 

@@ -92,13 +92,13 @@ def _validate(model, reader, pts, batch, device):
 
 
 def fine_tune(model, reader, index: PatchIndex, budget_s: float, lr: float, epochs: int, batch: int,
-              device, seed: int = 0) -> TrainReport:
+              device, seed: int = 0, clock=time.monotonic) -> TrainReport:
     device = torch.device(device)
     model.to(device)
     opt = torch.optim.AdamW(model.parameters(), lr=lr, weight_decay=1e-2)
     rng = np.random.default_rng(seed)
     one_class = index.classes.get("ink", 0) == 0 or index.classes.get("notink", 0) == 0
-    start = time.monotonic()
+    start = clock()
     history: list[dict] = []
     stopped = False
     done = 0
@@ -110,7 +110,7 @@ def fine_tune(model, reader, index: PatchIndex, budget_s: float, lr: float, epoc
         steps = math.ceil(len(order) / batch)
         losses = []
         for s in range(steps):
-            if time.monotonic() - start > budget_s:
+            if clock() - start > budget_s:
                 stopped = True
                 break
             x, t, w = _batch([_sample(reader, int(y), int(xx), rng) for y, xx in order[s * batch:(s + 1) * batch]])
@@ -124,5 +124,5 @@ def fine_tune(model, reader, index: PatchIndex, budget_s: float, lr: float, epoc
         done = ep + 1
         f1, vloss = _validate(model, reader, index.val, batch, device)
         history.append({"epoch": done, "loss": float(np.mean(losses)) if losses else None, "val_loss": vloss,
-                        "val_f1": f1, "seconds": round(time.monotonic() - start, 1)})
+                        "val_f1": f1, "seconds": round(clock() - start, 1)})
     return TrainReport(done, stopped, f1, vloss, one_class, history)
