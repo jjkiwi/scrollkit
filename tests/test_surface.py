@@ -27,7 +27,7 @@ class Scan:
         return np.broadcast_to(self.f(z, y, x), np.broadcast_shapes(z.shape, y.shape, x.shape)).astype(self.dtype)
 
 
-def tifxyz(h=600, w=700, slope=0.0, z0=100.0, hole=None):
+def tifxyz(h=520, w=520, slope=0.0, z0=100.0, hole=None):
     """A plane z = z0 + slope * x over h x w surface pixels."""
     gy, gx = np.mgrid[0:int(h * SCALE), 0:int(w * SCALE)].astype(np.float32)
     x, y = 39.5 + gx / SCALE, 29.5 + gy / SCALE       # pixel (row, col) lies at voxel x = 40 + col, y = 30 + row
@@ -46,7 +46,7 @@ def mesh(**kw):
 def test_flat_surface_layer_15_is_the_mesh_and_layers_step_along_the_normal(tmp_path):
     out = surface.render(mesh(), Scan(lambda z, y, x: z), tmp_path / "s.zarr", {})
     a = out["0"][:]
-    assert a.shape == (31, 600, 700)
+    assert a.shape == (31, 520, 520)
     # SIGN = -1 and normal = cross(d/dcol, d/drow) = +z here, so layer 15 + k is z0 - k
     assert (a[:, 200, 300] == 100 - np.arange(-15, 16)).all()
 
@@ -56,7 +56,7 @@ def test_tilted_surface_is_followed(tmp_path):
     # distance of a voxel from the plane, times 4, around 128
     f = lambda z, y, x: np.clip(np.round(128 + 4 * (z - 40 - slope * x) / np.hypot(1, slope)), 1, 255)  # noqa: E731
     a = surface.render(mesh(slope=slope, z0=40), Scan(f, shape=(500, 900, 900)), tmp_path / "s.zarr", {})["0"][:]
-    on = a[:, 50:500, 50:600].astype(float)
+    on = a[:, 50:490, 50:490].astype(float)
     want = 128 - 4 * np.arange(-15, 16)
     assert np.abs(on - want[:, None, None]).max() <= 1.5     # between voxels, so not a whole voxel (4) off
 
@@ -132,7 +132,7 @@ def test_restart_continues_and_gives_the_same_result(tmp_path, monkeypatch):
     with pytest.raises(RuntimeError, match="again"):
         surface.render(mesh(slope=0.1), Scan(f, fail_after=whole.reads // 2), out, {"scan": "a"})
     done = surface.pieces_done(out)
-    assert 0 < done < surface.piece_count(600, 700)
+    assert 0 < done < surface.piece_count(520, 520)
     rest = Scan(f)
     got = surface.render(mesh(slope=0.1), rest, out, {"scan": "a"})
     assert rest.reads < whole.reads

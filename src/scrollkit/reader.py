@@ -56,12 +56,13 @@ class Job:
         return f"{self.scroll}/{self.segment}/{self.volume}"
 
 
-# Published maps of all three models exist here and none trained on it: our runs must reproduce those maps.
+# Published maps of all three models exist here: our runs must reproduce them. Not in reader-v3's published training
+# configuration; the authors describe the other two models as built on the same data.
 CONTROL = Job("PHerc0009B", "20250919125754-auto_grown_20250919055754487_inp_hr",
               "8.64um-1.2m-116keV-volume-20250521125136")
-# PHerc0172, not among the models' training segments: shows what they do on this scroll by themselves.
+# PHerc0172, not in that configuration either: shows what they do on this scroll by themselves.
 UNSEEN = Job("PHerc0172", "20251114202035-w081_20251114202035261_flatboi", "7.91um-53keV-volume-20241024131838")
-# PHerc0172 w062 WAS a training segment, with the blurry published map as its answer key.
+# PHerc0172 w062 WAS a training segment in it, with the blurry published map as its answer key.
 SEEN = Job("PHerc0172", "20250917143559-w062_20250917143559205_flatboi", "7.91um-53keV-volume-20241024131838")
 
 

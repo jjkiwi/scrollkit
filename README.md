@@ -115,7 +115,8 @@ Every round starts from the base weights with all labels so far and gets its own
 
 `notebooks/reader_v4_colab.ipynb` runs reader-v4, reader-v3 (DomRusso2) and argus-v3 (ruiconte), all MIT, through the
 organizers' inference command and averages their maps. Mean scores on four segments with official ink labels (PHerc0841 x3,
-PHerc0009B x1), none of which is in the models' published training data:
+PHerc0009B x1). None of the four is in the published training configuration of reader-v3, which we checked; the authors
+describe the other two models as built on the same data:
 
 | Map | AUC | Average precision | False ink at 80% recall |
 |---|---|---|---|
@@ -132,7 +133,7 @@ only PHerc0841 is a fully unseen scroll. Whether models helped to make the offic
 [an open question](https://github.com/ScrollPrize/villa/issues/3057).
 
 The notebook first reproduces each model's published map on PHerc0009B as a control, then reads PHerc0172 w081 (not in
-the training data) and w062 (a training segment, so not independent evidence). Unzip the result into
+that configuration either) and w062 (a training segment, so not independent evidence). Unzip the result into
 `~/.scrollkit/maps`; the maps appear in the prediction list as `mine-combined`, `mine-reader-v4` and so on. Any map
 named `<name>__<scroll>__<segment>__<volume>.tif` in that folder is listed the same way.
 
