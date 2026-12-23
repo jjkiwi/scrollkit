@@ -54,11 +54,8 @@ class SurfaceMesh:
         n = (self.n[cells] * w).sum((0, 1))
         return p, n / max(float(np.linalg.norm(n)), 1e-6), True
 
-    def points(self, level: int, ty: int, tx: int, offset: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
-        """Scroll-volume (x, y, z) at level-0 voxels for each pixel of a tile, and which pixels are valid."""
-        f = 2**level
-        rows = (ty * TILE + np.arange(TILE)) * f
-        cols = (tx * TILE + np.arange(TILE)) * f
+    def grid(self, rows: np.ndarray, cols: np.ndarray, normals: bool = True):
+        """Scroll-volume points (x, y, z), unit normals and validity where these level-0 pixel rows and columns cross."""
         gy, gx = rows * self.sy, cols * self.sx
         gh, gw = self.ok.shape
         y0 = np.clip(np.floor(gy).astype(int), 0, gh - 2)
@@ -75,12 +72,20 @@ class SurfaceMesh:
             return m[np.ix_(y0, x0)] & m[np.ix_(y0, x0 + 1)] & m[np.ix_(y0 + 1, x0)] & m[np.ix_(y0 + 1, x0 + 1)]
 
         p = bil(self.xyz)
-        valid = inside & all4(self.ok)
+        if not normals:
+            return p, None, inside & all4(self.ok)
+        n = bil(self.n)
+        n /= np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-6)
+        return p, n, inside & all4(self.ok) & all4(self.nok)
+
+    def points(self, level: int, ty: int, tx: int, offset: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
+        """Scroll-volume (x, y, z) at level-0 voxels for each pixel of a tile, and which pixels are valid."""
+        f = 2**level
+        rows = (ty * TILE + np.arange(TILE)) * f
+        cols = (tx * TILE + np.arange(TILE)) * f
+        p, n, valid = self.grid(rows, cols, normals=bool(offset))
         if offset:
-            n = bil(self.n)
-            n /= np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-6)
             p = p + (SIGN * offset) * n
-            valid &= all4(self.nok)
         return p.astype(np.float32), valid
 
 

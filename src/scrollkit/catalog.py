@@ -119,7 +119,8 @@ def load_tifxyz(fs, path: str) -> Tifxyz:
     return Tifxyz(*arrs, meta=meta)
 
 
-def _volume_id(volume_name: str) -> str | None:
+def volume_id(volume_name: str) -> str | None:
+    """The 14-digit id of a scan, from the name of a whole-scroll volume or of a surface volume."""
     import re
     m = re.search(r"volume-(\d{14})", volume_name) or re.match(r"(\d{14})-", volume_name)
     return m.group(1) if m else None
@@ -127,7 +128,7 @@ def _volume_id(volume_name: str) -> str | None:
 
 def mesh_for(info: SegmentInfo, volume_name: str) -> str | None:
     """The segment mesh made on the same scan as this surface volume (matched on the 14-digit scan id)."""
-    vid = _volume_id(volume_name)
+    vid = volume_id(volume_name)
     if not vid:
         return None
     return next((m for m in info.meshes if f"-on-{vid}-" in m), None)
@@ -135,7 +136,7 @@ def mesh_for(info: SegmentInfo, volume_name: str) -> str | None:
 
 def scroll_volume_for(volumes: list[VolumeInfo], volume_name: str) -> VolumeInfo | None:
     """The whole-scroll volume of the same scan (skipping `.vcd3d` encodings)."""
-    vid = _volume_id(volume_name)
+    vid = volume_id(volume_name)
     if not vid:
         return None
     return next((v for v in volumes if v.name.startswith(f"{vid}-") and not v.name.endswith(".vcd3d")), None)
