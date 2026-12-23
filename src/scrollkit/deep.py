@@ -2,6 +2,9 @@
 
 A segment's mesh (tifxyz) gives, on a grid `scale` times coarser than the surface volume, the scroll-volume
 voxel (x, y, z) of each surface pixel. A pixel at `offset` is that point moved along the surface normal.
+
+The published surface volumes take the point at the middle of a pixel, interpolated between the mesh points, and the
+normal of the nearest mesh point, not interpolated (checked on PHerc0009B: all layers equal but for rounding).
 """
 from __future__ import annotations
 
@@ -21,6 +24,8 @@ class SurfaceMesh:
         self.h, self.w = int(out_shape[0]), int(out_shape[1])
         sc = t.meta.get("scale", [0.05, 0.05])
         self.sy, self.sx = float(sc[0]), float(sc[1])
+        # mesh position of the middle of pixel 0: the pixels are centred on the mesh, as in vc_render_tifxyz
+        self.oy, self.ox = (n / 2 - (round(n / s) - 1) / 2 * s for n, s in zip(t.x.shape, (self.sy, self.sx)))
         xyz = np.stack([t.x, t.y, t.z], -1).astype(np.float32)
         ok = np.isfinite(xyz).all(-1) & (xyz != -1).all(-1)
         self.xyz = np.where(ok[..., None], xyz, 0)
@@ -40,49 +45,33 @@ class SurfaceMesh:
 
     def at(self, x: float, y: float) -> tuple[np.ndarray, np.ndarray, bool]:
         """Scroll-volume point (x, y, z) and unit normal at one level-0 surface pixel, and whether both are valid."""
-        gy, gx = y * self.sy, x * self.sx
-        gh, gw = self.ok.shape
-        if not (0 <= gy <= gh - 1 and 0 <= gx <= gw - 1 and 0 <= x < self.w and 0 <= y < self.h):
+        if not (0 <= x < self.w and 0 <= y < self.h):
             return np.zeros(3, np.float32), np.zeros(3, np.float32), False
-        y0, x0 = min(int(gy), gh - 2), min(int(gx), gw - 2)
-        fy, fx = gy - y0, gx - x0
-        cells = (slice(y0, y0 + 2), slice(x0, x0 + 2))
-        if not (self.ok[cells].all() and self.nok[cells].all()):
-            return np.zeros(3, np.float32), np.zeros(3, np.float32), False
-        w = np.array([[(1 - fy) * (1 - fx), (1 - fy) * fx], [fy * (1 - fx), fy * fx]], np.float32)[..., None]
-        p = (self.xyz[cells] * w).sum((0, 1))
-        n = (self.n[cells] * w).sum((0, 1))
-        return p, n / max(float(np.linalg.norm(n)), 1e-6), True
+        p, n, ok = self.grid(np.array([y]), np.array([x]))
+        return p[0, 0], n[0, 0], bool(ok[0, 0])
 
     def grid(self, rows: np.ndarray, cols: np.ndarray, normals: bool = True):
-        """Scroll-volume points (x, y, z), unit normals and validity where these level-0 pixel rows and columns cross."""
-        gy, gx = rows * self.sy, cols * self.sx
+        """Scroll-volume points (x, y, z), unit normals and validity at the middle of these level-0 pixels."""
+        gy, gx = self.oy + rows * self.sy, self.ox + cols * self.sx
         gh, gw = self.ok.shape
         y0 = np.clip(np.floor(gy).astype(int), 0, gh - 2)
         x0 = np.clip(np.floor(gx).astype(int), 0, gw - 2)
         fy = (gy - y0).astype(np.float32)[:, None, None]
         fx = (gx - x0).astype(np.float32)[None, :, None]
+        a, b, c, d = (np.ix_(y, x) for y in (y0, y0 + 1) for x in (x0, x0 + 1))
+        p = self.xyz
+        p = (p[a] * (1 - fx) + p[b] * fx) * (1 - fy) + (p[c] * (1 - fx) + p[d] * fx) * fy
         inside = ((rows < self.h) & (gy <= gh - 1))[:, None] & ((cols < self.w) & (gx <= gw - 1))[None, :]
-
-        def bil(a):
-            return (a[np.ix_(y0, x0)] * (1 - fy) * (1 - fx) + a[np.ix_(y0, x0 + 1)] * (1 - fy) * fx
-                    + a[np.ix_(y0 + 1, x0)] * fy * (1 - fx) + a[np.ix_(y0 + 1, x0 + 1)] * fy * fx)
-
-        def all4(m):
-            return m[np.ix_(y0, x0)] & m[np.ix_(y0, x0 + 1)] & m[np.ix_(y0 + 1, x0)] & m[np.ix_(y0 + 1, x0 + 1)]
-
-        p = bil(self.xyz)
+        ok = inside & self.ok[a] & self.ok[b] & self.ok[c] & self.ok[d]
         if not normals:
-            return p, None, inside & all4(self.ok)
-        n = bil(self.n)
-        n /= np.maximum(np.linalg.norm(n, axis=-1, keepdims=True), 1e-6)
-        return p, n, inside & all4(self.ok) & all4(self.nok)
+            return p, None, ok
+        near = np.ix_(np.clip(np.round(gy).astype(int), 0, gh - 1), np.clip(np.round(gx).astype(int), 0, gw - 1))
+        return p, self.n[near], ok & self.nok[near]
 
     def points(self, level: int, ty: int, tx: int, offset: float = 0.0) -> tuple[np.ndarray, np.ndarray]:
         """Scroll-volume (x, y, z) at level-0 voxels for each pixel of a tile, and which pixels are valid."""
         f = 2**level
-        rows = (ty * TILE + np.arange(TILE)) * f
-        cols = (tx * TILE + np.arange(TILE)) * f
+        rows, cols = ((t * TILE + np.arange(TILE) + 0.5) * f - 0.5 for t in (ty, tx))    # middle of f x f pixels
         p, n, valid = self.grid(rows, cols, normals=bool(offset))
         if offset:
             p = p + (SIGN * offset) * n
@@ -105,7 +94,7 @@ def probe(mesh: "SurfaceMesh", levels, x: float, y: float, offsets, r: int = 2):
     if not pts:
         return offs, [None] * len(offs)
     P, N = np.array(pts), np.array(nrm)
-    Q = np.round(P[None] + SIGN * np.array(offs)[:, None, None] * N[None]).astype(np.int64)   # (k, m, xyz)
+    Q = np.floor(P[None] + SIGN * np.array(offs)[:, None, None] * N[None] + 0.5).astype(np.int64)   # (k, m, xyz)
     arr = levels[0]
     shape = np.array(arr.shape)[::-1]                                  # (x, y, z) extent
     inside = ((Q >= 0) & (Q < shape)).all(-1)
@@ -131,7 +120,8 @@ def sample(levels, xyz: np.ndarray, valid: np.ndarray, level: int) -> np.ndarray
     out = np.zeros(xyz.shape[:2], np.uint8)
     if not valid.any():
         return out
-    idx = np.round(xyz[valid] / f).astype(np.int64)[:, ::-1]          # -> (z, y, x)
+    # a level-n voxel covers f level-0 voxels; whole numbers are the middles of voxels
+    idx = np.floor((xyz[valid] + 0.5) / f).astype(np.int64)[:, ::-1]  # -> (z, y, x)
     shape = np.array(arr.shape)
     inside = (idx >= 0).all(1) & (idx < shape).all(1)
     if not inside.any():

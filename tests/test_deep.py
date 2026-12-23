@@ -6,9 +6,10 @@ from scrollkit.deep import SurfaceMesh, sample
 
 
 def flat_mesh(h=40, w=50, z=100.0, scale=0.05, hole=False):
+    """Surface pixel (row, col) lies at voxel (x, y) = (col, row): the middle of a pixel is half a pixel in."""
     gy, gx = np.mgrid[0:h, 0:w].astype(np.float32)
-    x = gx / scale
-    y = gy / scale
+    x = gx / scale - 0.5
+    y = gy / scale - 0.5
     zz = np.full_like(x, z)
     if hole:
         x[5:10, 5:10] = y[5:10, 5:10] = zz[5:10, 5:10] = -1
@@ -25,6 +26,31 @@ def test_points_on_flat_mesh():
     assert np.allclose(np.abs(p5[v][:, 2] - 100.0), 5.0, atol=1e-3)
     pm5, _ = m.points(0, 0, 0, offset=-5)
     assert np.allclose(p5[v][:, 2] - 100.0, -(pm5[v][:, 2] - 100.0), atol=1e-3)   # opposite sides
+
+
+def test_a_pixel_is_read_at_its_middle_as_in_the_published_surface_volumes():
+    gy, gx = np.mgrid[0:40, 0:50].astype(np.float32)
+    m = SurfaceMesh(Tifxyz(x=gx * 20, y=gy * 20, z=gx * 0 + 100, meta={"scale": [0.05, 0.05]}), (800, 1000))
+    assert np.allclose(m.points(0, 0, 0)[0][12, 34], [34.5, 12.5, 100])
+    assert np.allclose(m.points(2, 0, 0)[0][12, 34], [34.5 * 4, 12.5 * 4, 100])    # a level-2 pixel covers 4 x 4
+    assert np.allclose(m.at(34, 12)[0], [34.5, 12.5, 100])
+
+
+def test_normal_is_the_one_of_the_nearest_mesh_point():
+    """The published surface volumes are rendered this way (checked voxel by voxel on PHerc0009B)."""
+    gy, gx = np.mgrid[0:40, 0:50].astype(np.float32)
+    m = SurfaceMesh(Tifxyz(x=gx * 20, y=gy * 20, z=(gx - 25) ** 2, meta={"scale": [0.05, 0.05]}), (800, 1000))
+    _, n, ok = m.grid(np.array([200]), np.arange(480, 520))      # mesh columns 24.0 to 26.0
+    assert ok.all()
+    for c in range(40):
+        near = round((480.5 + c) / 20)
+        assert np.allclose(n[0, c], m.n[10, near]) and np.allclose(m.at(480 + c, 200)[1], n[0, c])
+
+
+def test_a_pixel_needs_the_normal_of_its_nearest_point_only():
+    m = SurfaceMesh(flat_mesh(hole=True), (800, 1000))           # points 5..9 are missing, so 4 and 10 have no normal
+    _, _, ok = m.grid(np.array([140]), np.arange(1000))
+    assert ok[0, :70].all() and not ok[0, 70:210].any() and ok[0, 210:900].all()
 
 
 def test_invalid_mesh_points_render_black():
@@ -101,7 +127,7 @@ def test_probe_outside_mesh_is_none():
 def vertical_mesh(h=40, w=50, x0=100.0, scale=0.05):
     """A sheet standing in the y-z plane (normal along x), like a scroll wrap seen from the side."""
     gy, gx = np.mgrid[0:h, 0:w].astype(np.float32)
-    return Tifxyz(x=np.full_like(gx, x0), y=gy / scale, z=gx / scale, meta={"scale": [scale, scale]})
+    return Tifxyz(x=np.full_like(gx, x0), y=gy / scale - 0.5, z=gx / scale - 0.5, meta={"scale": [scale, scale]})
 
 
 def test_probe_patch_lies_in_the_surface_not_across_it():

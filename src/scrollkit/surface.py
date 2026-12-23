@@ -2,7 +2,8 @@
 
 The result has the layout of the published surface volumes that the models' runner expects: zarr v2, level 0 at full
 resolution and level 3 (8 x smaller in height and width, all layers), which the runner uses to skip empty places.
-Layer 15 + k is offset k of `deep.py`. Everything is made in small pieces, so memory use does not grow with the surface,
+Layer 15 + k is offset k of `deep.py`, and values are interpolated between voxels and truncated, so the layers equal the
+published ones. Everything is made in small pieces, so memory use does not grow with the surface,
 and an interrupted rendering continues where it stopped.
 """
 from __future__ import annotations
@@ -79,7 +80,7 @@ def piece_count(h: int, w: int) -> int:
 
 # ----- rendering -----
 class _Chunks:
-    """Chunks of the scan as 8-bit arrays, read in parallel; the last used ones are kept, up to CACHE_BYTES."""
+    """Chunks of the scan, read in parallel; the last used ones are kept, up to CACHE_BYTES."""
 
     def __init__(self, scan, pool):
         if np.dtype(scan.dtype) not in (np.uint8, np.uint16):
@@ -92,8 +93,7 @@ class _Chunks:
         box = tuple(slice(k * s, (k + 1) * s) for k, s in zip(key, self.scan.chunks))
         for attempt in range(TRIES):
             try:
-                a = np.asarray(self.scan[box])
-                return a if a.dtype == np.uint8 else (a >> 8).astype(np.uint8)   # top byte, as in deep.sample
+                return np.asarray(self.scan[box])
             except Exception as e:   # noqa: BLE001 - every network library has its own errors
                 if attempt == TRIES - 1:
                     raise RuntimeError(f"reading the scan failed {TRIES} times ({e}); "
@@ -119,29 +119,68 @@ class _Chunks:
                 yield k, a
 
 
+def _corners8(chunks: _Chunks, q: np.ndarray) -> np.ndarray:
+    """The 8 voxels around each (z, y, x) position, as (8, n); 0 outside the scan. `q` holds their lowest corners."""
+    size, shape = np.array(chunks.scan.chunks), np.array(chunks.scan.shape)
+    steps = np.array(list(np.ndindex(2, 2, 2)))
+    count = tuple(-(-shape // size))
+    out = np.zeros((8, len(q)), chunks.scan.dtype)
+
+    def by_chunk(voxels):
+        number = np.ravel_multi_index(tuple((voxels // size).T), count)
+        order = np.argsort(number, kind="stable")
+        number = number[order]
+        start = np.flatnonzero(np.r_[True, number[1:] != number[:-1]])
+        return dict(zip(number[start].tolist(), np.split(order, start[1:]))) if len(voxels) else {}
+
+    # nearly all positions have their 8 voxels in one chunk; the others are looked up voxel by voxel
+    split = ((q % size == size - 1) | (q + 1 >= shape)).any(1)
+    whole = np.flatnonzero(~split)
+    rest = np.flatnonzero(split)
+    voxels = (q[rest] + steps[:, None]).reshape(-1, 3)
+    slots = (np.arange(8)[:, None] * len(q) + rest).ravel()
+    exists = (voxels < shape).all(1)
+    voxels, slots = voxels[exists], slots[exists]
+    inner, outer = by_chunk(q[whole]), by_chunk(voxels)
+    keys = {n: tuple(int(v) for v in np.unravel_index(n, count)) for n in sorted({*inner, *outer})}
+    number = {k: n for n, k in keys.items()}
+    for key, a in chunks.each(keys.values()):
+        n, origin = number[key], np.array(key) * size
+        if n in inner:
+            g = whole[inner[n]]
+            z, y, x = (q[g] - origin).T
+            at = (z * a.shape[1] + y) * a.shape[2] + x
+            flat = a.ravel()
+            for k, (dz, dy, dx) in enumerate(steps):
+                out[k, g] = flat[at + (dz * a.shape[1] + dy) * a.shape[2] + dx]
+        if n in outer:
+            g = outer[n]
+            z, y, x = (voxels[g] - origin).T
+            out.reshape(-1)[slots[g]] = a[z, y, x]
+    return out
+
+
 def _piece(mesh: SurfaceMesh, chunks: _Chunks, rows: np.ndarray, cols: np.ndarray) -> np.ndarray:
-    """All layers of one piece: nearest voxel, 0 where the mesh is invalid or outside the scan."""
+    """All layers of one piece: trilinear and truncated; 0 where the mesh is invalid or outside the scan."""
     out = np.zeros((LAYERS, len(rows), len(cols)), np.uint8)
     p, n, ok = mesh.grid(rows, cols)
     if not ok.any():
         return out
     shift = SIGN * np.arange(-MIDDLE, MIDDLE + 1, dtype=np.float32)[:, None, None]
-    q = np.round(p[ok] + shift * n[ok]).astype(np.int32).reshape(-1, 3)[:, ::-1]      # (z, y, x)
+    q = (p[ok] + shift * n[ok]).astype(np.float32).reshape(-1, 3)[:, ::-1]      # (z, y, x)
     inside = np.flatnonzero(((q >= 0) & (q < np.array(chunks.scan.shape))).all(1))
     if not inside.size:
         return out
     q = q[inside]
-    size = np.array(chunks.scan.chunks)
-    number = np.ravel_multi_index(tuple((q // size).T), tuple(-(-np.array(chunks.scan.shape) // size)))
-    order = np.argsort(number, kind="stable")
-    number = number[order]
-    start = np.flatnonzero(np.r_[True, number[1:] != number[:-1]])
-    points = {tuple(int(v) for v in q[g[0]] // size): g for g in np.split(order, start[1:])}
+    low = q.astype(np.int32)
+    f = q - low
+    v = _corners8(chunks, low)
+    for axis in (2, 1, 0):       # along x, y and z in turn; written so that equal voxels give exactly their value
+        a, b = v[0::2].astype(np.float32), v[1::2].astype(np.float32)
+        v = a + f[:, axis] * (b - a)
+    v = v[0].astype(chunks.scan.dtype)
     vals = np.zeros(LAYERS * int(ok.sum()), np.uint8)
-    for key, a in chunks.each(points):
-        g = points[key]
-        z, y, x = (q[g] - np.array(key) * size).T
-        vals[inside[g]] = a[z, y, x]
+    vals[inside] = v if v.dtype == np.uint8 else v >> 8          # 16-bit scans: the top byte, as in deep.sample
     out[:, ok] = vals.reshape(LAYERS, -1)
     return out
 

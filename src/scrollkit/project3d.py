@@ -52,7 +52,7 @@ def project_labels(store: LabelStore, mesh: SurfaceMesh, vol_shape: tuple[int, i
                 sel = ok & (lab > 0)
                 if not sel.any():
                     continue
-                idx = np.round(xyz[sel]).astype(np.int32)              # (n, xyz)
+                idx = np.floor(xyz[sel] + 0.5).astype(np.int32)        # nearest voxel (n, xyz)
                 inside = ((idx >= 0) & (idx < np.array([xmax, ymax, zmax], np.int32))).all(1)
                 idx, cls = idx[inside], lab[sel][inside]
                 total += len(idx)
@@ -79,6 +79,8 @@ def project_labels(store: LabelStore, mesh: SurfaceMesh, vol_shape: tuple[int, i
         }]},
         "scrollkit": dict({"values": {"unlabelled": 0, "notink": CLASS_NOTINK, "ink": CLASS_INK},
                            "below": below, "above": above, "offset_meaning": "offset k ~ surface layer 16 + k",
+                           # exports without this entry are half a surface pixel off (less than a voxel)
+                           "position": "middle of the surface pixel, normal of the nearest mesh point",
                            "segment": store.segment, "volume": store.volume, "tool_version": __version__,
                            "created": _dt.datetime.now(_dt.timezone.utc).isoformat(timespec="seconds")},
                           **(extra_attrs or {})),

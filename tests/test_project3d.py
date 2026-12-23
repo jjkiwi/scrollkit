@@ -32,7 +32,18 @@ def test_ink_lands_on_the_surface_and_along_the_normal(tmp_path):
     col = np.asarray(a[:, 120, 340])
     assert set(np.nonzero(col)[0]) == {98, 99, 100, 101, 102} and (col[98:103] == CLASS_INK).all()
     assert info["voxels"]["ink"] >= 5 and info["voxels"]["notink"] == 0
-    assert attrs["scrollkit"]["below"] == 2 and attrs["ome"]["version"] == "0.5"
+    assert attrs["scrollkit"]["below"] == 2 and "middle" in attrs["scrollkit"]["position"] and attrs["ome"]["version"] == "0.5"
+
+
+def test_a_label_lands_on_the_voxel_nearest_to_the_middle_of_its_pixel(tmp_path):
+    t = flat_mesh()
+    t.x += 0.4          # pixel column 340 is centred at x = 340.4, whose nearest voxel is 340
+    t.y += 0.6          # pixel row 120 at y = 120.6 -> 121
+    s = _store(tmp_path)
+    s.apply_stroke("ink", [(340.0, 120.0)], 0.5)
+    a, _, _ = _read(project_labels(s, SurfaceMesh(t, (800, 1000)), (200, 800, 1000), tmp_path / "out", below=0, above=0))
+    rows, cols = np.nonzero(np.asarray(s.ink_array()[:]))
+    assert sorted(zip(*(v.tolist() for v in np.nonzero(a[100])))) == sorted(zip((rows + 1).tolist(), cols.tolist()))
 
 
 def test_ink_wins_over_notink_and_offsets_are_asymmetric(tmp_path):

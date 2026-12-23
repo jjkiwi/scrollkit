@@ -30,7 +30,7 @@ class Scan:
 def tifxyz(h=600, w=700, slope=0.0, z0=100.0, hole=None):
     """A plane z = z0 + slope * x over h x w surface pixels."""
     gy, gx = np.mgrid[0:int(h * SCALE), 0:int(w * SCALE)].astype(np.float32)
-    x, y = 40 + gx / SCALE, 30 + gy / SCALE
+    x, y = 39.5 + gx / SCALE, 29.5 + gy / SCALE       # pixel (row, col) lies at voxel x = 40 + col, y = 30 + row
     z = z0 + slope * x
     if hole:
         for a in (x, y, z):
@@ -58,8 +58,36 @@ def test_tilted_surface_is_followed(tmp_path):
     a = surface.render(mesh(slope=slope, z0=40), Scan(f, shape=(500, 900, 900)), tmp_path / "s.zarr", {})["0"][:]
     on = a[:, 50:500, 50:600].astype(float)
     want = 128 - 4 * np.arange(-15, 16)
-    assert np.abs(on - want[:, None, None]).max() <= 4   # nearest voxel: at most one voxel off
-    assert np.abs(on.mean((1, 2)) - want).max() < 2
+    assert np.abs(on - want[:, None, None]).max() <= 1.5     # between voxels, so not a whole voxel (4) off
+
+
+def test_values_are_interpolated_and_cut_to_whole_numbers(tmp_path):
+    """Trilinear, then truncated: the rule of the published surface volumes."""
+    f = lambda z, y, x: z // 1 + 100 * (x % 2)  # noqa: E731
+    t = tifxyz(z0=50.25)
+    t.x += 0.25
+    a = surface.render(SurfaceMesh(t, surface.size_of(t)), Scan(f), tmp_path / "s.zarr", {})["0"][15]
+    assert (a[:500, 100:500:2] == int(50.25 + 25)).all() and (a[:500, 101:500:2] == int(50.25 + 75)).all()
+
+
+def test_neighbours_across_chunk_borders_are_used(tmp_path):
+    rng = np.random.default_rng(0).integers(0, 255, (300, 900, 900), dtype=np.uint8)
+    t = tifxyz(slope=0.3, z0=20)
+    m = SurfaceMesh(t, surface.size_of(t))
+    out = [surface.render(m, Scan(lambda z, y, x: rng[z, y, x], chunks=c), tmp_path / f"{i}.zarr", {})["0"][:]
+           for i, c in enumerate(((64, 64, 64), (300, 900, 900)))]
+    assert out[0].any() and np.array_equal(*out)
+
+
+def test_edge_of_the_scan_blends_into_nothing(tmp_path):
+    """Past the last voxel there is 0, as in the organizers' renderer; a whole voxel outside there is no papyrus."""
+    t = tifxyz()
+    t.x -= 0.5                                                   # pixel column c lies at x = 39.5 + c
+    m = SurfaceMesh(t, surface.size_of(t))
+    a = surface.render(m, Scan(lambda z, y, x: z * 0 + 101, shape=(300, 900, 200)), tmp_path / "s.zarr", {})["0"][15]
+    assert a[100, 158:163].tolist() == [101, 101, 50, 0, 0]
+    a = surface.render(mesh(z0=299), Scan(lambda z, y, x: z * 0 + 101), tmp_path / "z.zarr", {})["0"][:]
+    assert (a[15:, 100, 100] == 101).all() and not a[:15, 100, 100].any()
 
 
 def test_window_is_a_cut_of_the_whole(tmp_path):
@@ -80,6 +108,14 @@ def test_invalid_mesh_cells_and_places_outside_the_scan_are_zero(tmp_path):
 def test_16_bit_scans_use_the_top_byte(tmp_path):
     a = surface.render(mesh(), Scan(lambda z, y, x: z * 0 + 0x4DFF, dtype=np.uint16), tmp_path / "s.zarr", {})["0"][:]
     assert a[15, 200, 200] == 0x4D
+
+
+def test_16_bit_values_are_interpolated_before_the_top_byte_is_taken(tmp_path):
+    t = tifxyz()
+    t.x += 0.5
+    scan = Scan(lambda z, y, x: np.where(x % 2, 0x5000, 0x4F00), dtype=np.uint16)
+    a = surface.render(SurfaceMesh(t, surface.size_of(t)), scan, tmp_path / "s.zarr", {})["0"][15]
+    assert a[200, 200] == 0x4F                                   # 0x4F80, not the mean of rounded bytes
 
 
 def test_other_scan_types_are_refused(tmp_path):
