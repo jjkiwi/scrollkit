@@ -127,11 +127,13 @@ def volume_id(volume_name: str) -> str | None:
 
 
 def mesh_for(info: SegmentInfo, volume_name: str) -> str | None:
-    """The segment mesh made on the same scan as this surface volume (matched on the 14-digit scan id)."""
+    """The segment mesh made on the same scan as this surface volume (matched on the 14-digit scan id). A scan may
+    have two meshes, the second one marked -t2 like the surface volumes that belong to it."""
     vid = volume_id(volume_name)
     if not vid:
         return None
-    return next((m for m in info.meshes if f"-on-{vid}-" in m), None)
+    second = volume_name.endswith("-t2")
+    return next((m for m in info.meshes if f"-on-{vid}-" in m and m.endswith("-t2.tifxyz") == second), None)
 
 
 def scroll_volume_for(volumes: list[VolumeInfo], volume_name: str) -> VolumeInfo | None:

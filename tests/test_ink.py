@@ -40,13 +40,14 @@ def place(tmp_path, monkeypatch):
     (root / f"S/segments/{SEG}/surface-volumes/{SURFACE}.zarr").mkdir(parents=True)
     settings = Settings(tmp_path / "c", tmp_path / "l", bucket=str(root).replace("\\", "/"),
                         maps_dir=tmp_path / "maps")
-    calls = {"setup": [], "infer": []}
+    calls = {"setup": [], "infer": [], "origin": []}
     monkeypatch.setattr(ink.shutil, "which", lambda name: name)
     monkeypatch.setattr(ink, "open_scan", lambda bucket, path: zarr.open_group(f"{bucket}/{path}", mode="r")["0"])
-    monkeypatch.setattr(reader, "setup", lambda work, models: calls["setup"].append((work, models)))
+    monkeypatch.setattr(reader, "setup", lambda work, models, cpu: calls["setup"].append((work, models)))
 
-    def infer(scan, work, model, maps, batch, workers):
+    def infer(scan, work, model, maps, batch, workers, origin):
         calls["infer"].append((scan, model, batch, workers))
+        calls["origin"].append(origin)
         shape = zarr.open_group(str(scan), mode="r")["0"].shape[1:]
         for i, p in enumerate(maps):
             p.parent.mkdir(parents=True, exist_ok=True)
@@ -203,3 +204,83 @@ def test_missing_tools_are_named_before_any_work(place, monkeypatch, tool):
     with pytest.raises(ValueError, match=f"{tool}.*install"):
         place.run()
     assert not place.calls["setup"] and not place.out.exists()
+
+
+def test_maps_are_tied_to_the_surface_they_were_made_from(place):
+    """The same folder after the surface was deleted: another window must not get the old maps."""
+    import shutil
+    place.run(models=["reader-v4"], window=(0, 0, 300, 300))
+    shutil.rmtree(place.out / "surface.zarr")
+    place.run(models=["reader-v4"], window=(100, 0, 300, 300))
+    a, b = place.calls["origin"]
+    assert a["source"]["window"] == [0, 0, 300, 300] and b["source"]["window"] == [100, 0, 300, 300]
+    assert {k: v for k, v in a["source"].items() if k != "window"} == {k: v for k, v in b["source"].items() if k != "window"}
+    assert a["renderer"] == surface.RENDERER and a["source"]["volume"] == VOLUME
+
+
+def test_a_mesh_with_another_scale_is_another_surface(place):
+    import shutil
+    m = place.tmp / "m.tifxyz"
+    write_mesh(m)
+    place.run(mesh=str(m), models=["reader-v4"])
+    shutil.rmtree(place.out / "surface.zarr")
+    (m / "meta.json").write_text(json.dumps({"scale": [SCALE / 2, SCALE / 2]}))
+    place.run(mesh=str(m), models=["reader-v4"])
+    a, b = place.calls["origin"]
+    assert a["source"]["mesh"] != b["source"]["mesh"]
+
+
+def test_old_maps_left_in_the_folder_are_pointed_out(place, capsys):
+    import shutil
+    place.run(window=(0, 0, 300, 300))
+    shutil.rmtree(place.out / "surface.zarr")
+    capsys.readouterr()
+    place.run(models=["reader-v4"], window=(100, 0, 300, 300))
+    said = capsys.readouterr().out
+    assert "older" in said and "argus-v3.tif" in said and "mean.tif" in said and "reader-v4.tif," not in said
+    assert (place.out / "argus-v3.tif").is_file()
+
+
+def test_the_viewer_never_sees_a_half_written_map(place, monkeypatch):
+    seen = []
+    real = ink.replace_file
+
+    def watch(tmp, dst):
+        seen.append((tmp.suffix, dst.suffix, tifffile.imread(tmp).shape))
+        real(tmp, dst)
+
+    monkeypatch.setattr(ink, "replace_file", watch)
+    place.run(models=["reader-v4"])
+    assert seen == [(".part", ".tif", (H, W))] * 2 and not list(place.settings.maps_dir.glob("*.part"))
+
+
+def test_the_space_check_covers_the_runners_temporary_files(tmp_path):
+    h, w = 3000, 3000
+    assert ink._need_bytes(tmp_path / "none", h, w, False) > h * w * (surface.LAYERS + 8 + 8)
+
+
+@pytest.mark.parametrize("kind", ["boto", "aiohttp"])
+def test_no_network_is_said_plainly(monkeypatch, kind):
+    import aiohttp
+    from botocore.exceptions import EndpointConnectionError
+    error = EndpointConnectionError(endpoint_url="https://x") if kind == "boto" else aiohttp.ClientError("reset")
+
+    def fail(*a, **k):
+        raise error
+    monkeypatch.setattr(ink, "run", fail)
+    with pytest.raises(SystemExit, match="(?s)internet connection.*again"):
+        main(["ink", "--scroll", "S", "--mesh", "m", "--volume", "v"])
+    from scrollkit.catalog import Catalog
+    monkeypatch.setattr(Catalog, "list_volumes", fail)
+    with pytest.raises(SystemExit, match="internet connection"):
+        main(["volumes", "S"])
+
+
+def test_a_failed_tool_is_named(monkeypatch):
+    import subprocess
+
+    def fail(*a, **k):
+        raise subprocess.CalledProcessError(128, ["git", "fetch", "-q"])
+    monkeypatch.setattr(ink, "run", fail)
+    with pytest.raises(SystemExit, match="git fetch.*128"):
+        main(["ink", "--scroll", "S", "--mesh", "m", "--volume", "v"])

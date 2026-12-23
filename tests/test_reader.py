@@ -209,18 +209,20 @@ def test_average_of_any_number_of_maps(tmp_path):
     assert (m[2:] == 116).all() and not m[:2].any()
 
 
-def test_infer_saves_both_directions_next_to_each_other(tmp_path, monkeypatch):
-    """The runner is started with paths that have spaces, and writes beside the result, never across drives."""
-    seen = {}
+@pytest.fixture
+def runner(monkeypatch):
+    """Stands in for the organizers' command: writes maps full of its call number, and a big temporary file."""
+    calls = []
 
     class Popen:
         returncode = 0
 
-        def __init__(self, cmd, **k):
-            seen["cmd"] = cmd
+        def __init__(self, cmd, env, **k):
+            calls.append((cmd, env))
             tmp = reader.Path(cmd[5])
-            tifffile.imwrite(tmp, np.full((3, 3), 1, np.uint8))
-            tifffile.imwrite(tmp.with_name(tmp.stem + "_reverse.tif"), np.full((3, 3), 2, np.uint8))
+            tifffile.imwrite(tmp, np.full((3, 3), len(calls), np.uint8))
+            tifffile.imwrite(tmp.with_name(tmp.stem + "_reverse.tif"), np.full((3, 3), 100 + len(calls), np.uint8))
+            (reader.Path(env["TMPDIR"]) / "prob_sum").write_bytes(b"big")
             self.stdout = iter(["(missing_keys=0 unexpected_keys=0)\n"])
 
         def __enter__(self):
@@ -230,12 +232,73 @@ def test_infer_saves_both_directions_next_to_each_other(tmp_path, monkeypatch):
             return False
 
     monkeypatch.setattr(reader.subprocess, "Popen", Popen)
+    return calls
+
+
+def _first(p):
+    return int(tifffile.imread(p)[0, 0])
+
+
+def test_infer_saves_both_directions_and_leaves_no_temporary_files(tmp_path, runner):
+    """Paths may have spaces. The runner's gigabytes of temporary files go beside the results, not to the system disk."""
     out = tmp_path / "my maps"
     pair = out / "a.tif", out / "a-reverse.tif"
     reader.infer(tmp_path / "s.zarr", tmp_path / "work", "reader-v4", pair, batch=2, workers=1)
-    assert [int(tifffile.imread(p)[0, 0]) for p in pair] == [1, 2]
+    assert [_first(p) for p in pair] == [1, 101]
     assert sorted(p.name for p in out.iterdir()) == ["a-reverse.tif", "a.tif"]
-    assert reader.Path(seen["cmd"][5]).parent == out
-    seen.clear()
-    reader.infer(tmp_path / "s.zarr", tmp_path / "work", "reader-v4", pair)
-    assert not seen
+    cmd, env = runner[0]
+    assert out in reader.Path(cmd[5]).parents
+    assert all(out in reader.Path(env[k]).parents for k in ("TMPDIR", "TEMP", "TMP"))
+    reader.infer(tmp_path / "s.zarr", tmp_path / "work", "reader-v4", pair)      # as in the notebook: finished maps stay
+    assert len(runner) == 1
+
+
+def test_temporary_files_are_removed_after_a_failure_too(tmp_path, runner, monkeypatch):
+    monkeypatch.setattr(reader.subprocess.Popen, "returncode", 1)
+    with pytest.raises(RuntimeError, match="code 1"):
+        reader.infer(tmp_path / "s.zarr", tmp_path / "work", "reader-v4", (tmp_path / "o/a.tif", tmp_path / "o/b.tif"))
+    assert not list((tmp_path / "o").iterdir())
+
+
+def test_a_finished_map_counts_only_for_the_surface_and_model_it_was_made_from(tmp_path, runner, monkeypatch):
+    pair = tmp_path / "o/a.tif", tmp_path / "o/a-reverse.tif"
+
+    def run(origin, model="reader-v4"):
+        reader.infer(tmp_path / "s.zarr", tmp_path / "work", model, pair, origin=origin)
+        return len(runner), _first(pair[0])
+
+    one, two = ({"source": {"mesh": m, "window": [0, 0, 9, 9]}, "renderer": 2} for m in "ab")
+    assert run(one) == (1, 1) and run(one) == (1, 1)
+    assert run(two) == (2, 2)
+    assert run({**two, "angle": 3.5}) == (3, 3)
+    assert run({**two, "angle": 3.5}, "argus-v3") == (4, 4)
+    (tmp_path / "o/a.json").unlink()                       # made by a version that kept no record: not trusted
+    assert run({**two, "angle": 3.5}, "argus-v3") == (5, 5)
+    (tmp_path / "o/a.json").write_text("{")
+    assert run({**two, "angle": 3.5}, "argus-v3") == (6, 6)
+
+
+def test_a_failed_second_run_does_not_pass_off_the_first_map(tmp_path, runner, monkeypatch):
+    pair = tmp_path / "o/a.tif", tmp_path / "o/a-reverse.tif"
+    reader.infer(tmp_path / "s.zarr", tmp_path / "work", "reader-v4", pair, origin={"source": 1})
+    monkeypatch.setattr(reader.subprocess.Popen, "returncode", 1)
+    with pytest.raises(RuntimeError):
+        reader.infer(tmp_path / "s.zarr", tmp_path / "work", "reader-v4", pair, origin={"source": 2})
+    monkeypatch.setattr(reader.subprocess.Popen, "returncode", 0)
+    reader.infer(tmp_path / "s.zarr", tmp_path / "work", "reader-v4", pair, origin={"source": 2})
+    assert len(runner) == 3
+
+
+@pytest.mark.parametrize("kw, wanted", [({}, False), ({"cpu": True}, True)])
+def test_the_cpu_build_of_torch_is_installed_only_when_asked_for(tmp_path, fake_models, kw, wanted):
+    reader.setup(tmp_path / "work", **kw)
+    install = next(c for c in fake_models["run"] if "torch==2.10.0" in c)
+    assert ("--torch-backend=cpu" in install) == wanted      # the notebook calls setup(WORK) and keeps CUDA
+
+
+@pytest.mark.parametrize("system, tool, cpu", [("linux", None, True), ("linux", "/usr/bin/nvidia-smi", False),
+                                               ("win32", None, False), ("darwin", None, False)])
+def test_only_linux_without_a_graphics_card_needs_another_torch(monkeypatch, system, tool, cpu):
+    monkeypatch.setattr(reader.sys, "platform", system)
+    monkeypatch.setattr(reader.shutil, "which", lambda name: tool)
+    assert reader.needs_cpu_torch() == cpu

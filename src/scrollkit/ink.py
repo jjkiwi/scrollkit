@@ -6,8 +6,10 @@ Renders the layers around the surface (surface.py), runs the community models on
 from __future__ import annotations
 
 import hashlib
+import json
 import re
 import shutil
+import sys
 import time
 from importlib.util import find_spec
 from pathlib import Path
@@ -19,6 +21,7 @@ from . import reader, surface
 from .catalog import Catalog, Tifxyz, load_tifxyz, mesh_for, volume_id
 from .config import GB, Settings
 from .deep import SurfaceMesh
+from .files import replace_file
 from .maps import map_filename
 
 HOME = Path.home() / ".scrollkit"
@@ -26,6 +29,7 @@ MIN_SIDE = 256                 # smaller than 31 * 8 and the runner takes a side
 MODEL_UM = (7.0, 11.0)         # voxel sizes near those the models were trained on (7.9-9.4 um)
 STRAIGHT_DEG = 2.0             # fibres closer to the axes than this are left alone
 ENV_BYTES = 4 * GB             # the models' own Python environment, on first use
+CUDA_ENV_BYTES = 12 * GB       # the same on Linux with an NVIDIA card
 
 
 # ----- input -----
@@ -110,12 +114,12 @@ def _check_tools() -> None:
 def _need_bytes(out: Path, h: int, w: int, straighten: bool) -> float:
     volume = h * w * surface.LAYERS * (1 + 1 / surface.SMALL**2)
     left = 1 - surface.pieces_done(out / "surface.zarr") / surface.piece_count(h, w)
-    # the straightened copy has at most twice the area; 24 bytes a pixel for maps and the runner's temporary files
+    # the straightened copy has at most twice the area; 24 bytes a pixel for 8 maps, their copies and the runner's temporary files
     return volume * (left + 2 * straighten) + h * w * 24 * (1 + straighten) + 0.2 * GB
 
 
 def _fingerprint(t: Tifxyz) -> str:
-    h = hashlib.sha256()
+    h = hashlib.sha256(repr(t.meta.get("scale")).encode())
     for a in (t.x, t.y, t.z):
         h.update(np.ascontiguousarray(a).tobytes())
     return h.hexdigest()[:16]
@@ -155,24 +159,32 @@ def _show_in_viewer(maps: list[Path], folder: Path, scroll: str, target: tuple[s
     for p in maps:
         whole = np.zeros(size, np.uint8)
         whole[y:y + h, x:x + w] = tifffile.imread(p)
-        tifffile.imwrite(folder / map_filename(f"ink-{p.stem}{part}", scroll, *target), whole, tile=(256, 256),
-                         compression="zlib")
+        to = folder / map_filename(f"ink-{p.stem}{part}", scroll, *target)
+        tifffile.imwrite(to.with_suffix(".part"), whole, tile=(256, 256), compression="zlib")
+        replace_file(to.with_suffix(".part"), to)      # a running viewer may be reading the old one
 
 
 def _make_maps(scan: Path, work: Path, out: Path, models: list[str]) -> list[Path]:
     from PIL import Image
+    origin = surface.origin(scan)
     pairs = []
     for m in models:
         t = time.time()
-        pairs.append(reader.infer(scan, work, m, (out / f"{m}.tif", out / f"{m}-reverse.tif"), batch=2, workers=1))
+        pairs.append(reader.infer(scan, work, m, (out / f"{m}.tif", out / f"{m}-reverse.tif"), batch=2, workers=1,
+                                  origin=origin))
         print(f"\n{m}: {time.time() - t:.0f} s", flush=True)
     maps = [p for pair in pairs for p in pair]
     if len(models) > 1:
         for k, name in enumerate(("mean.tif", "mean-reverse.tif")):
             reader.average([pair[k] for pair in pairs], out / name)
             maps.append(out / name)
+        (out / "mean.json").write_text(json.dumps({"surface": origin, "models": models}, indent=1), encoding="utf-8")
     for p in maps:
         Image.fromarray(reader.preview(p)).save(p.with_suffix(".png"))
+    names = [f"{n}.tif" for n in (*reader.MODELS, "mean")]
+    if old := [n for n in names if (out / n).is_file() and out / n not in maps
+               and (reader.made_from((out / n).with_suffix(".json")) or {}).get("surface") != origin]:
+        print(f"older maps of another surface are still in this folder: {', '.join(old)}")
     return maps
 
 
@@ -205,8 +217,9 @@ def run(scroll: str, mesh: str, volume: str, window: tuple[int, int, int, int] |
     scan = open_scan(settings.bucket, vol.path)
     _check_place(sheet, window, scan.shape)
     _check_disk(out, _need_bytes(out, *window[2:], straighten))
+    cpu = reader.needs_cpu_torch()
     if not reader.env_python(work).is_file():
-        _check_disk(work, ENV_BYTES)
+        _check_disk(work, CUDA_ENV_BYTES if sys.platform == "linux" and not cpu else ENV_BYTES)
     try:
         um = scroll_voxel_um(vol.name)
     except ValueError:
@@ -215,7 +228,7 @@ def run(scroll: str, mesh: str, volume: str, window: tuple[int, int, int, int] |
         print(f"warning: the models know scans of about 8-9 um; this one has {um} um, so expect poor maps")
 
     print(f"surface: {window[2]} x {window[3]} pixels; models: {', '.join(models)}; results: {out}", flush=True)
-    reader.setup(work, models)
+    reader.setup(work, models, cpu=cpu)
     g = surface.render(sheet, scan, out / "surface.zarr", {"mesh": _fingerprint(t), "volume": vol.name}, window,
                        _progress("rendering, piece"))
     folder = out

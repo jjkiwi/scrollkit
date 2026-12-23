@@ -2,12 +2,14 @@
 
 The models run through the organizers' own inference command in a separate Python environment, because
 that code needs zarr 2 and scrollkit needs zarr 3. Models (all MIT, same network): reader-v3 and reader-v4 by
-DomRusso2, argus-v3 by ruiconte. On four segments with official ink labels that none of them trained on, the plain
-mean of the three maps scored AP 0.792, against 0.780 for the best single model (argus-v3) and 0.751 for reader-v4.
+DomRusso2, argus-v3 by ruiconte. On four segments with official ink labels (none in reader-v3's published training
+configuration; the authors describe the other two as built on the same data) the plain mean of the three maps scored
+AP 0.791, against 0.780 for the best single model (argus-v3) and 0.751 for reader-v4.
 """
 from __future__ import annotations
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -136,9 +138,14 @@ def _has_code(villa: Path) -> bool:
     return head.is_file() and head.read_text().strip() == VILLA_SHA
 
 
-def setup(work: Path, models=None) -> None:
+def needs_cpu_torch() -> bool:
+    """On Linux the usual torch package brings gigabytes of CUDA libraries, useless without an NVIDIA card."""
+    return sys.platform == "linux" and shutil.which("nvidia-smi") is None
+
+
+def setup(work: Path, models=None, cpu: bool = False) -> None:
     """Organizers' code (fixed version), its libraries in their own environment, and the checked model files
-    (all of MODELS, or only the named ones). What is already there is kept."""
+    (all of MODELS, or only the named ones). What is already there is kept. `cpu` asks for torch without CUDA."""
     work = Path(work)
     work.mkdir(parents=True, exist_ok=True)
     villa = work / "villa"
@@ -156,7 +163,8 @@ def setup(work: Path, models=None) -> None:
         sh("git", "checkout", "-q", VILLA_SHA, cwd=villa)
     if not env_python(work).is_file():
         sh(*uv, "venv", "-q", "--python", "3.12", work / "env")
-    sh(*uv, "pip", "install", "-q", "--python", env_python(work), *PACKAGES)
+    sh(*uv, "pip", "install", "-q", "--python", env_python(work),
+       *(["--torch-backend=cpu"] if cpu else []), *PACKAGES)
     for name in models or MODELS:
         url, sha = MODELS[name]
         model = work / f"{name}.pth"
@@ -188,19 +196,50 @@ def run_model(scan: Path, job: Job, work: Path, out: Path, model: str = "reader-
     return infer(scan, work, model, output_paths(job, out, model), batch, workers)
 
 
+def made_from(record: Path) -> dict | None:
+    """What a map was made from, or None if there is no readable record."""
+    try:
+        return json.loads(record.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
 def infer(scan: Path, work: Path, model: str, maps: tuple[Path, Path], batch: int = 4,
-          workers: int | None = None) -> tuple[Path, Path]:
-    """Run a model on a surface volume and save its maps (layers forward, layers in reverse) at the given paths."""
+          workers: int | None = None, origin: dict | None = None) -> tuple[Path, Path]:
+    """Run a model on a surface volume and save its maps (layers forward, layers in reverse) at the given paths.
+
+    Finished maps are not computed again. With `origin` (what the surface volume was made from) that holds only if a
+    record next to the maps names the same origin, model and code; otherwise their names are trusted, as in the
+    notebook, where a name belongs to one published scan."""
     work = Path(work)
     fwd, rev = (Path(p) for p in maps)
-    if fwd.is_file() and rev.is_file():
+    record = fwd.with_suffix(".json")
+    source = {"surface": origin, "model": MODELS[model][1], "code": VILLA_SHA}
+    if fwd.is_file() and rev.is_file() and (origin is None or made_from(record) == source):
         print(f"{fwd.name}: already done")
         return fwd, rev
-    fwd.parent.mkdir(parents=True, exist_ok=True)
-    tmp = fwd.with_name("running.tif")
+    temp = fwd.with_name("running")      # the runner needs 8 bytes a pixel for temporary files
+    shutil.rmtree(temp, ignore_errors=True)
+    temp.mkdir(parents=True)
+    try:
+        tmp = temp / "map.tif"
+        _run(scan, work, model, tmp, batch, workers)
+        record.unlink(missing_ok=True)
+        tmp.with_name("map_reverse.tif").replace(rev)
+        tmp.replace(fwd)
+        if origin is not None:
+            record.write_text(json.dumps(source, indent=1), encoding="utf-8")
+    finally:
+        shutil.rmtree(temp, ignore_errors=True)
+    return fwd, rev
+
+
+def _run(scan: Path, work: Path, model: str, tmp: Path, batch: int, workers: int | None) -> None:
+    """The organizers' inference command; it writes `tmp` and `<tmp>_reverse.tif`, and its own files beside them."""
     villa = work / "villa"
     env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(villa / "ink-detection"), str(villa / "vesuvius" / "src")]),
-           "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8"}
+           "PYTHONUNBUFFERED": "1", "PYTHONIOENCODING": "utf-8",
+           **dict.fromkeys(("TMPDIR", "TEMP", "TMP"), str(tmp.parent))}
     cmd = [env_python(work), "-m", "koine_machines.inference.infer", scan, work / f"{model}.pth", tmp,
            "--overlap", "0.5", "--blend-mode", "hann", "--direction", "both", "--no-compile",
            "--batch-size", batch, "--num-workers", (os.cpu_count() or 2) if workers is None else workers]
@@ -215,9 +254,6 @@ def infer(scan: Path, work: Path, model: str, maps: tuple[Path, Path], batch: in
     if p.returncode:
         raise RuntimeError(f"the model stopped with an error (code {p.returncode}); see the last lines above")
     check_log(text)
-    tmp.with_name("running_reverse.tif").replace(rev)
-    tmp.replace(fwd)
-    return fwd, rev
 
 
 def average(maps: list[Path], target: Path) -> None:

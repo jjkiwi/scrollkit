@@ -20,6 +20,7 @@ from zarr.storage import LocalStore
 from .catalog import Tifxyz
 from .deep import SIGN, SurfaceMesh
 
+RENDERER = 2                  # raise it when the same mesh would give other voxels; 1 = nearest voxel, pixel corner
 LAYERS = 31
 MIDDLE = LAYERS // 2
 CHUNK = 128
@@ -39,13 +40,16 @@ def size_of(t: Tifxyz) -> tuple[int, int]:
 
 # ----- the file -----
 def create(path: Path, size: tuple[int, int], info: dict):
-    """An empty surface volume in the runner's layout; `info` goes to its `scrollkit` attribute."""
-    g = zarr.open_group(LocalStore(path), mode="w", zarr_format=2)
+    """An empty surface volume in the runner's layout; `info` goes to its `scrollkit` attribute. Replaces a volume made
+    here before, but nothing else."""
+    path = Path(path)
+    if path.exists() and _info(path) is None and (path.is_file() or any(path.iterdir())):
+        raise ValueError(f"{path} was not made by scrollkit, so it is left alone; choose another output folder")
+    g = zarr.open_group(LocalStore(path), mode="w", zarr_format=2, attributes={"scrollkit": info})
     h, w = size
     for name, shape in (("0", (LAYERS, h, w)), ("3", (LAYERS, h // SMALL, w // SMALL))):
         g.create_array(name, shape=shape, chunks=(LAYERS, CHUNK, CHUNK), dtype="u1", fill_value=0, compressors=None,
                        chunk_key_encoding={"name": "v2", "separator": "/"})
-    g.attrs["scrollkit"] = info
     return g
 
 
@@ -66,8 +70,15 @@ def _info(path: Path) -> dict | None:
     return zarr.open_group(LocalStore(path), mode="r").attrs.get("scrollkit")
 
 
+def origin(path: Path) -> dict:
+    """What a surface volume was made from and by which rule: equal origins mean equal voxels."""
+    info = _info(path) or {}
+    return {k: info[k] for k in ("source", "renderer", "angle") if k in info}
+
+
 def pieces_done(path: Path) -> int:
-    return (_info(path) or {}).get("pieces", 0)
+    info = _info(path) or {}
+    return info.get("pieces", 0) if info.get("renderer") == RENDERER else 0
 
 
 def _corners(h: int, w: int, step: int) -> list[tuple[int, int]]:
@@ -192,20 +203,20 @@ def render(mesh: SurfaceMesh, scan, out: Path, source: dict, window: tuple[int, 
     y0, x0, h, w = window or (0, 0, mesh.h, mesh.w)
     source = {**source, "window": [y0, x0, h, w]}
     info = _info(out)
-    if info is None:
-        g = create(out, (h, w), {"source": source, "pieces": 0})
-    elif info.get("source") != source:
+    if info is not None and info.get("source") != source:
         raise ValueError(f"{out} holds another surface; choose another output folder")
-    else:
-        g = zarr.open_group(LocalStore(out), mode="a")
-    todo = _corners(h, w, PIECE)
     done = pieces_done(out)
+    if info is not None and info.get("renderer") != RENDERER:
+        print(f"{out} was rendered by an older version; rendering it again", flush=True)
+    label = {"source": source, "renderer": RENDERER}
+    g = zarr.open_group(LocalStore(out), mode="a") if done else create(out, (h, w), {**label, "pieces": 0})
+    todo = _corners(h, w, PIECE)
     with ThreadPoolExecutor(READERS) as pool:
         chunks = _Chunks(scan, pool)
         for i, (y, x) in enumerate(todo[done:], done + 1):
             rows, cols = np.arange(y, min(y + PIECE, h)) + y0, np.arange(x, min(x + PIECE, w)) + x0
             put(g, y, x, _piece(mesh, chunks, rows, cols))
-            g.attrs["scrollkit"] = {"source": source, "pieces": i}
+            g.attrs["scrollkit"] = {**label, "pieces": i}
             if progress:
                 progress(i, len(todo))
     return g
@@ -266,11 +277,12 @@ def straighten(g, out: Path, angle: float):
     """A copy of a surface volume turned by `angle` degrees. Empty places stay 0 and papyrus never becomes 0.
     An unfinished copy is made again from the start: it takes seconds, not minutes."""
     import cv2
-    info = _info(out)
-    if info and info.get("complete") and info.get("angle") == angle:
+    of = g.attrs["scrollkit"]
+    label = {**{k: of[k] for k in ("source", "renderer") if k in of}, "angle": angle}
+    if origin(out) == label and _info(out).get("complete"):
         return zarr.open_group(LocalStore(out), mode="r")
     m, (h, w) = _turn(g, angle)
-    info = {"angle": angle, "matrix": m.tolist(), "complete": False}
+    info = {**label, "matrix": m.tolist(), "complete": False}
     to = create(out, (h, w), info)
     back = cv2.invertAffineTransform(m)
     for y, x in _corners(h, w, TILE):

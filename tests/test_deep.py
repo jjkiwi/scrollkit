@@ -84,6 +84,15 @@ def test_mesh_for_matches_volume_id():
     assert mesh_for(info, "7.91um-53keV-volume-20261206143101") is None
 
 
+def test_mesh_for_tells_the_two_meshes_of_one_scan_apart():
+    v, meshes = "2.401um-0.35m-77keV-volume-20250820154339", [
+        "a-on-20250820154339-2.401um-t2.tifxyz", "a-on-20250820154339-2.401um.tifxyz"]   # the order of a listing
+    info = SegmentInfo("S", "seg", meshes=meshes)
+    assert mesh_for(info, v + "-t2") == meshes[0] and mesh_for(info, v) == meshes[1]
+    assert mesh_for(info, v + "-L1") == meshes[1] and mesh_for(info, v + "-L1-t2") == meshes[0]
+    assert mesh_for(SegmentInfo("S", "seg", meshes=meshes[:1]), v) is None      # the wrong grid is worse than none
+
+
 def test_scroll_volume_for_skips_vcd3d():
     vols = [VolumeInfo("20241024131838-7.910um-53keV-masked-fast-q1-c64-v0.3.2.vcd3d", "a"),
             VolumeInfo("20241024131838-7.910um-53keV-masked", "b"),

@@ -262,3 +262,62 @@ def test_an_unfinished_straightening_is_made_again(tmp_path):
     a = surface.straighten(src, out, 17.0)
     assert a["0"].shape[1] > 400 and a.attrs["scrollkit"]["complete"]
     assert zarr.open_group(LocalStore(out), mode="r")["0"][15].any()
+
+
+# ----- what may be continued, made again or never touched -----
+def test_a_zarr_made_by_something_else_is_never_wiped(tmp_path):
+    scan = Scan(lambda z, y, x: z)
+    v2 = tmp_path / "v2.zarr"
+    zarr.open_group(LocalStore(v2), mode="w", zarr_format=2).create_array("0", data=np.ones((4, 4), np.uint8))
+    v3 = tmp_path / "v3.zarr"
+    zarr.open_group(LocalStore(v3), mode="w", zarr_format=3).create_array("0", data=np.ones((4, 4), np.uint8))
+    other = tmp_path / "other.zarr"
+    other.mkdir()
+    (other / "notes.txt").write_text("mine")
+    src = stored(tmp_path / "s.zarr", stripes(17, h=300, w=300, hole=False))
+    for p in (v2, v3, other):
+        before = sorted(q for q in p.rglob("*"))
+        with pytest.raises(ValueError, match="not made by scrollkit"):
+            surface.render(mesh(), scan, p, {})
+        with pytest.raises(ValueError, match="not made by scrollkit"):
+            surface.straighten(src, p, 17.0)
+        assert sorted(q for q in p.rglob("*")) == before
+    (tmp_path / "empty.zarr").mkdir()
+    surface.render(mesh(), scan, tmp_path / "empty.zarr", {}, window=(0, 0, 256, 256))
+
+
+def test_a_surface_rendered_by_an_older_rule_is_rendered_again(tmp_path, monkeypatch):
+    out = tmp_path / "s.zarr"
+    scan = Scan(lambda z, y, x: z)
+    monkeypatch.setattr(surface, "RENDERER", surface.RENDERER - 1)
+    surface.render(mesh(), scan, out, {"scan": "a"}, window=(0, 0, 256, 256))
+    monkeypatch.undo()
+    g = surface.render(mesh(z0=90), scan, out, {"scan": "a"}, window=(0, 0, 256, 256))
+    assert g["0"][15, 100, 100] == 90 and surface.origin(out)["renderer"] == surface.RENDERER
+    # the first version did not say which rule it used
+    info = {k: v for k, v in g.attrs["scrollkit"].items() if k != "renderer"}
+    g.attrs["scrollkit"] = info
+    reads = scan.reads
+    surface.render(mesh(), scan, out, {"scan": "a"}, window=(0, 0, 256, 256))
+    assert scan.reads > reads
+
+
+def test_an_interruption_before_the_first_piece_is_no_obstacle(tmp_path):
+    out = tmp_path / "s.zarr"
+    zarr.open_group(LocalStore(out), mode="w", zarr_format=2,
+                    attributes={"scrollkit": {"source": {"window": [0, 0, 256, 256]}, "renderer": surface.RENDERER,
+                                              "pieces": 0}})
+    g = surface.render(mesh(), Scan(lambda z, y, x: z), out, {}, window=(0, 0, 256, 256))
+    assert g["0"][15, 100, 100] == 100
+
+
+def test_straightening_another_surface_by_the_same_angle_is_done_again(tmp_path):
+    a = stripes(17, h=300, w=300, hole=False)
+    one = surface.create(tmp_path / "a.zarr", a.shape[1:], {"source": {"scan": "a"}})
+    surface.put(one, 0, 0, a)
+    two = surface.create(tmp_path / "b.zarr", a.shape[1:], {"source": {"scan": "b"}})
+    surface.put(two, 0, 0, a // 2)
+    first = surface.straighten(one, tmp_path / "r.zarr", 17.0)["0"][15]
+    second = surface.straighten(two, tmp_path / "r.zarr", 17.0)["0"][15]
+    assert second.max() < first.max()
+    assert surface.origin(tmp_path / "r.zarr")["source"] == {"scan": "b"}

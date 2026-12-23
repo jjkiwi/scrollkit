@@ -138,13 +138,19 @@ def _cmd_ink(a) -> None:
     import subprocess
     import sys
 
+    import aiohttp
+
     from . import ink
 
     if hasattr(sys.stdout, "reconfigure"):
         sys.stdout.reconfigure(errors="replace")   # the models' progress bar has characters some consoles lack
     try:
         ink.run(a.scroll, a.mesh, a.volume, a.window, a.straighten, a.models, a.out, a.work)
-    except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError) as e:
+    except aiohttp.ClientError:      # some of these are OSErrors too; _run explains them
+        raise
+    except subprocess.CalledProcessError as e:
+        raise SystemExit(f"error: `{' '.join(str(c) for c in e.cmd)}` failed (code {e.returncode}); see its message above")
+    except (ValueError, RuntimeError, OSError) as e:
         raise SystemExit(f"error: {e}")
     except KeyboardInterrupt:
         raise SystemExit("stopped; run the same command again to continue")
@@ -163,16 +169,24 @@ def build_settings(a: argparse.Namespace) -> Settings:
     return s
 
 
+def _run(a) -> None:
+    """A command other than `serve`, with a plain message when S3 cannot be reached."""
+    import aiohttp
+    from botocore.exceptions import BotoCoreError
+
+    command = {"volumes": _cmd_volumes, "export-dicom": _cmd_export_dicom, "clean-weave": _cmd_clean_weave,
+               "ink": _cmd_ink}[a.cmd]
+    try:
+        command(a)
+    except (BotoCoreError, aiohttp.ClientError) as e:
+        raise SystemExit(f"error: cannot reach the scan data on S3 ({e}). "
+                         "Check the internet connection and run the same command again.")
+
+
 def main(argv=None) -> None:
     a = parse_args(argv)
-    if a.cmd == "volumes":
-        return _cmd_volumes(a)
-    if a.cmd == "export-dicom":
-        return _cmd_export_dicom(a)
-    if a.cmd == "clean-weave":
-        return _cmd_clean_weave(a)
-    if a.cmd == "ink":
-        return _cmd_ink(a)
+    if a.cmd != "serve":
+        return _run(a)
     import uvicorn
 
     from .server.app import create_app
