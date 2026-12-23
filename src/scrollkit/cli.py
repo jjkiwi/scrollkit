@@ -18,6 +18,13 @@ def _triple(text: str) -> tuple[int, int, int]:
     return tuple(parts)
 
 
+def _window(text: str) -> tuple[int, int, int, int]:
+    parts = [int(v) for v in text.split(",")]
+    if len(parts) != 4 or min(parts) < 0 or min(parts[2:]) == 0:
+        raise argparse.ArgumentTypeError("expected y,x,height,width in surface pixels")
+    return tuple(parts)
+
+
 def parse_args(argv=None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="scrollkit")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -44,6 +51,16 @@ def parse_args(argv=None) -> argparse.Namespace:
     c.add_argument("--volume", help="scan to clean (default: the segment's first one)")
     c.add_argument("--name", default="Claude is my friend", help="name shown in the Volume list")
     c.add_argument("--keep", type=float, default=0.25, help="share of the papyrus to keep, 0..1 (default 0.25)")
+    i = sub.add_parser("ink", help="make ink maps from a surface mesh and the scroll's 3D scan, on this computer")
+    i.add_argument("--scroll", required=True)
+    i.add_argument("--mesh", required=True, help="tifxyz folder: a path inside the bucket, or a folder on this computer")
+    i.add_argument("--volume", required=True, help="3D scan the mesh was made on (see `scrollkit volumes`)")
+    i.add_argument("--window", type=_window, help="y,x,height,width in surface pixels (default: the whole surface)")
+    i.add_argument("--straighten", action="store_true", help="turn the surface so that its fibres run along the axes")
+    i.add_argument("--models", type=lambda t: [m.strip() for m in t.split(",")],
+                   default=["reader-v4", "argus-v3", "reader-v3"], help="default: reader-v4,argus-v3,reader-v3")
+    i.add_argument("--out", type=Path, help="folder for the results (default: under ~/.scrollkit/ink)")
+    i.add_argument("--work", type=Path, help="folder for the models and their environment (default: ~/.scrollkit/work)")
     return p.parse_args(argv)
 
 
@@ -117,6 +134,22 @@ def _cmd_clean_weave(a) -> None:
     print(f"done: {out}")
 
 
+def _cmd_ink(a) -> None:
+    import subprocess
+    import sys
+
+    from . import ink
+
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(errors="replace")   # the models' progress bar has characters some consoles lack
+    try:
+        ink.run(a.scroll, a.mesh, a.volume, a.window, a.straighten, a.models, a.out, a.work)
+    except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError) as e:
+        raise SystemExit(f"error: {e}")
+    except KeyboardInterrupt:
+        raise SystemExit("stopped; run the same command again to continue")
+
+
 def build_settings(a: argparse.Namespace) -> Settings:
     s = Settings.default()
     if a.cache_dir:
@@ -138,6 +171,8 @@ def main(argv=None) -> None:
         return _cmd_export_dicom(a)
     if a.cmd == "clean-weave":
         return _cmd_clean_weave(a)
+    if a.cmd == "ink":
+        return _cmd_ink(a)
     import uvicorn
 
     from .server.app import create_app
