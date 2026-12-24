@@ -19,6 +19,17 @@ on the CPU and averages them. A Colab notebook does the model part on a GPU.
 
 ![One place on PHerc0172 w081 in scrollkit: scan, published map, reader-v4, mean of three](img/scrollkit-w081.gif)
 
+### Why we built it
+
+- **To look at the scans ourselves.** We wanted to browse a scroll by hand, mark a place that looks like ink, and use those marks to teach a
+  model.
+- **To do it on an ordinary laptop.** Full scans are far too big for one. We set ourselves a limit of about 10 GB on disk, so scrollkit streams
+  only the part on screen.
+- **To make the scrolls easy to show to others.** We think it could also be useful in teaching: a university seminar, or a high-school history
+  lesson about Herculaneum. Students can move through a real scan, switch the ink map on and off, and see how hidden writing is
+  searched for. There are no scan files to download beforehand and no special graphics card is needed, so a teacher's work laptop should be
+  enough. It needs a one-time installation (Python 3.11 or newer) and an internet connection. We have not tried it in a classroom yet.
+
 ### 1. Which scroll data did you work on?
 
 - PHerc0172 (Scroll 5): segments w062 and w081, 7.91 um surface volumes, the 3D scan, the tifxyz mesh and the published ink maps.
