@@ -34,6 +34,7 @@ on the CPU and averages them. A Colab notebook does the model part on a GPU.
 
 - PHerc0172 (Scroll 5): segments w062 and w081, 7.91 um surface volumes, the 3D scan, the tifxyz mesh and the published ink maps.
 - PHerc0841 (three segments) and PHerc0009B (one segment): published ink maps and official ink labels, for the comparison below.
+- PHerc0358: the public mesh X5c by The Greek Library Team and the 3D scan, to test `scrollkit ink` on text that is already confirmed.
 - PHerc1667: official labels, to check our export format.
 
 ### 2. How does it increase the probability of reading the scrolls?
@@ -92,6 +93,23 @@ RAM:
 
 Rendering and three models, each in both reading directions, took about 12 minutes while the laptop was also doing other work.
 
+**Known text on a scroll the models never trained on: PHerc0358.** The Greek Library Team (Jules Deret, Thibault Wagret, Luc Pommeret) won the
+First Letters Prize for this scroll and [published their mesh](https://github.com/l-pommeret/PHerc0358-first-letters). We gave that mesh and
+the public 3D scan to `scrollkit ink` on the laptop. The same four lines appear, and they disappear when the layers are read in reverse order:
+
+![The team's published map, scrollkit's reader-v4 and three-model mean, and the reverse-order control](img/submission-2026-12/pherc0358-x5c.jpg)
+
+| scrollkit map, compared with the team's published Reader V3 image | Correlation | Layers in reverse order |
+|---|---|---|
+| reader-v3 | 0.954 | 0.149 |
+| argus-v3 | 0.881 | 0.084 |
+| reader-v4 | 0.843 | 0.137 |
+| mean of the three | 0.951 | 0.146 |
+
+The window is 30.7 x 24.9 mm. Both sides use the tone range of the published image (0.20 to 0.70). The team averaged four passes and we ran one,
+so an exact match is not expected. The run took about 55 minutes on battery, including about 8 minutes when the laptop was asleep. The
+discovery, the surface and the reading are the team's work; this only tests our tool.
+
 **A segment none of the models trained on: PHerc0172 w081.** In Colab all three models reproduced their published PHerc0009B map (agreement
 1.000). On w081 reader-v4 draws thin, separate strokes where the published map has blots; the mean is thicker but has a cleaner background:
 
@@ -105,6 +123,7 @@ non-papyrologist, made with AI help. It has not been confirmed by a papyrologist
 ### Known limits
 
 - `scrollkit ink` was tested on one Windows laptop, not on Linux or macOS and not on a clean computer.
+- The PHerc0358 test shows that the tool works on a good surface. It does not make surfaces, and a poor mesh gives a poor map.
 - Four segments from two scrolls are few, so a difference of 0.01 may be chance. Only PHerc0841 is a fully unseen scroll.
 - The origin of the PHerc0841 and PHerc0009B labels is an open question (ScrollPrize/villa issue 3057). If models helped make them, our
   scores may be too optimistic.
@@ -129,4 +148,4 @@ viewer.
 ## Credits
 
 Models: DomRusso2 (reader-v3, reader-v4), ruiconte (argus-v3), Vesuvius Challenge (ink_9um, published maps, labels, inference code).
-Data: Vesuvius Challenge, CC BY-NC 4.0. scrollkit was written with substantial help from Claude (Anthropic).
+PHerc0358 mesh and reference image: The Greek Library Team, CC BY-NC 4.0. Data: Vesuvius Challenge, CC BY-NC 4.0. scrollkit was written with substantial help from Claude (Anthropic).
